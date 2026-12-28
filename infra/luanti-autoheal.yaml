@@ -230,7 +230,7 @@ Resources:
               src = event.get('source'); dt = event.get('detail-type'); d = event.get('detail') or {}
 
               # ---- E1: EC2 stopped ----
-              if src == 'aws.ec2' and dt == 'EC2 Instance State-change Notification' and d.get('state') in ('stopped', 'stopping'):
+              if src == 'aws.ec2' and dt == 'EC2 Instance State-change Notification' and d.get('state') == 'stopped':  # 'stopping' cannot be started yet; acting on it only fails and gets retried
                   if d.get('instance-id') == I:
                       ec2.start_instances(InstanceIds=[I])
                       gh_issue('[E1] 遊戲主機被停機 — 已自動重啟',
@@ -263,7 +263,7 @@ Resources:
       EventPattern:
         source: [aws.ec2]
         detail-type: [EC2 Instance State-change Notification]
-        detail: {instance-id: [!Ref InstanceId], state: [stopped, stopping]}
+        detail: {instance-id: [!Ref InstanceId], state: [stopped]}
       Targets: [{Id: remediate, Arn: !GetAtt RemediationFunction.Arn}]
   ConfigComplianceRule:
     Type: AWS::Events::Rule
