@@ -1,0 +1,118 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Luanti warmup - Slack 告警附加堆疊。訂閱既有的告警 SNS Topic，
+  用 Lambda 把 CloudWatch 告警 / 自動修復通知轉發到 Slack。
+  不新增 AWS Config 記錄器，不與 luanti-autoheal 衝突。
+
+Parameters:
+  AlertTopicArn:
+    Type: String
+    Description: "既有告警 SNS Topic 的 ARN（luanti-stack 的 Outputs: AlertTopic）"
+  SlackChannelLabel:
+    Type: String
+    Default: '#luanti-alerts'
+    Description: 顯示用的頻道抬頭（實際頻道由 webhook 決定）
+
+Resources:
+  SlackWebhookSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub '${AWS::StackName}-slack-webhook'
+      Description: Slack Incoming Webhook URL（部署後手動改成真正的 URL）
+      SecretString: '{"url":"REPLACE_ME"}'
+
+  SlackNotifierRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: read-webhook-secret
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref SlackWebhookSecret
+
+  SlackNotifierFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-slack-notifier'
+      Runtime: python3.12
+      Handler: index.handler
+      Timeout: 15
+      Role: !GetAtt SlackNotifierRole.Arn
+      Environment:
+        Variables:
+          SECRET_ID: !Ref SlackWebhookSecret
+          CHANNEL_LABEL: !Ref SlackChannelLabel
+      Code:
+        ZipFile: |
+          import json, os, urllib.request, boto3
+
+          _sm = boto3.client("secretsmanager")
+          _cache = {}
+
+          def _webhook():
+              if "url" not in _cache:
+                  s = _sm.get_secret_value(SecretId=os.environ["SECRET_ID"])
+                  _cache["url"] = json.loads(s["SecretString"]).get("url", "")
+              return _cache["url"]
+
+          def _format(sns):
+              subject = sns.get("Subject") or "AWS 告警"
+              msg = sns.get("Message") or ""
+              try:
+                  a = json.loads(msg)
+                  name = a.get("AlarmName", "")
+                  state = a.get("NewStateValue", "")
+                  reason = a.get("NewStateReason", "")
+                  emoji = {"ALARM": ":red_circle:", "OK": ":large_green_circle:",
+                           "INSUFFICIENT_DATA": ":white_circle:"}.get(state, ":bell:")
+                  lines = ["%s *%s* -> *%s*" % (emoji, name, state)]
+                  if reason:
+                      lines.append(reason)
+                  return "\n".join(lines)
+              except (ValueError, TypeError):
+                  return ":bell: *%s*\n%s" % (subject, msg)
+
+          def handler(event, _ctx):
+              url = _webhook()
+              if not url or url == "REPLACE_ME":
+                  print("webhook 尚未設定，略過")
+                  return
+              for rec in event.get("Records", []):
+                  text = _format(rec.get("Sns", {}))
+                  payload = {"text": "[%s] %s" % (os.environ.get("CHANNEL_LABEL", ""), text)}
+                  req = urllib.request.Request(
+                      url, data=json.dumps(payload).encode("utf-8"),
+                      headers={"Content-Type": "application/json"})
+                  with urllib.request.urlopen(req, timeout=10) as r:
+                      print("slack", r.status)
+
+  AllowSNSInvoke:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref SlackNotifierFunction
+      Action: lambda:InvokeFunction
+      Principal: sns.amazonaws.com
+      SourceArn: !Ref AlertTopicArn
+
+  SlackSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref AlertTopicArn
+      Protocol: lambda
+      Endpoint: !GetAtt SlackNotifierFunction.Arn
+
+Outputs:
+  SlackSecretName:
+    Description: 去 Secrets Manager 把這個改成真正的 webhook URL
+    Value: !Ref SlackWebhookSecret

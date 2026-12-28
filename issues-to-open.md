@@ -290,3 +290,28 @@ AWS Config 會持續計費，要及早發現帳單爆量。
 ### 相關檔案或連結
 全部的任務卡和事故 Issue
 ```
+
+### [R5] Slack 告警通知
+
+- **Labels**：R5 監控
+- **指令**：`gh issue create --title "[R5] Slack 告警通知" --body-file card.md --assignee opken891208 --label "task" --label "R5 監控"`
+
+```markdown
+### 交給誰
+@opken891208
+
+### 要做什麼
+部署 `infra/slack-alerts.yaml`，訂閱既有的告警 SNS topic，用 Lambda 把 CloudWatch 告警轉發到 Slack 頻道。webhook 放 Secrets Manager，設定見 `docs/slack-setup.md`。
+
+### 為什麼需要
+告警只進信箱容易漏看；發到 Slack 全組即時看到，反應更快。
+
+### 做到什麼程度算完成
+1. Slack App 的 Incoming Webhook 建好，URL 放進 Secrets Manager（不寫進任何檔案或 commit）
+2. 灌壓力觸發告警 → Slack 頻道跳出訊息
+3. 確認沒有多開 AWS Config 記錄器、不和 autoheal 重複計費
+4. 留言附上截圖，由另一位組員驗收
+
+### 相關檔案或連結
+`infra/slack-alerts.yaml`、`docs/slack-setup.md`
+```
