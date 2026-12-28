@@ -7,7 +7,7 @@
 - 網頁：Issues → New issue → 選「任務卡」，標題貼到標題欄，內文貼到內容，右側設 Assignee、加 Labels
 - 指令：把內文存成 `card.md`，執行下面那行，再刪掉 `card.md`（不要 commit）
 
-開好之後，接卡的人移到「進行中」並留言；做完移到「待驗收」，由**另一位組員**驗收後才能移到完成。
+接卡的人開始做就留言「開始做」；做完留言附證據，由**另一位組員**驗收後才 Close。進度直接看 Issue 的 open／closed 和標籤。
 
 ---
 
@@ -219,25 +219,25 @@ Remediation Lambda 修好之後，用 GitHub API 自動開事故 Issue。token �
 無
 ```
 
-### [R7] 建好標籤、Issue 模板和 Projects 看板
+### [R7] 建好標籤和 Issue 模板
 
 - **Labels**：R7 攻擊/指揮
-- **指令**：`gh issue create --title "[R7] 建好標籤、Issue 模板和 Projects 看板" --body-file card.md --assignee s1aytrue77 --label "task" --label "R7 攻擊/指揮"`
+- **指令**：`gh issue create --title "[R7] 建好標籤和 Issue 模板" --body-file card.md --assignee s1aytrue77 --label "task" --label "R7 攻擊/指揮"`
 
 ```markdown
 ### 交給誰
 @s1aytrue77
 
 ### 要做什麼
-建標籤（`bash setup-labels.sh <owner>/<repo>`）、確認 Issue 模板在 `.github/ISSUE_TEMPLATE/` 生效、開 Projects 看板追全組進度。
+建標籤（`bash setup-labels.sh <owner>/<repo>`）、確認 Issue 模板在 `.github/ISSUE_TEMPLATE/` 生效。進度直接看 Issue 狀態和標籤。
 
 ### 為什麼需要
-全組的建置步驟和事故都要進得了 Issue，看板才看得到每個人做到哪裡。
+全組的建置步驟和事故都要進得了 Issue，才看得到每個人做到哪裡。
 
 ### 做到什麼程度算完成
 1. 組員可以用「任務卡」和「事故紀錄」模板開 Issue
 2. 標籤都建好
-3. 看板看得到所有任務卡
+3. 進度直接看 Issue 的 open／closed 和標籤
 
 ### 相關檔案或連結
 `setup-labels.sh`、`labels.md`、`.github/ISSUE_TEMPLATE/`

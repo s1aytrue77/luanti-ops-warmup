@@ -26,7 +26,7 @@
 | **R4 備份** | E4 | S3 版本控制＋刪除事件→自動移除 DeleteMarker | 顧備份、必要時手動還原 |
 | **R5 監控** | — | CloudWatch 告警＋儀表板＋SNS＋**Slack 告警** | 第一個發現、通報 |
 | **R6 稽核** | — | CloudTrail＋Config 組態歷史；Lambda 自動開 Issue（Secrets Manager 放 token） | 查誰幾點做了什麼 |
-| **R7 攻擊手 兼 R1 指揮** | 攻擊 | repo/標籤/模板/Projects、AWS Budget 預算告警、彙整報告 | 照輪值表進攻 |
+| **R7 攻擊手 兼 R1 指揮** | 攻擊 | repo/標籤/模板、AWS Budget 預算告警、彙整報告 | 照輪值表進攻 |
 
 ## Issue 流程（全組統一；細節見 `CLAUDE.md`）
 1. **開一張任務 Issue**（用「任務 / 建置步驟」模板），標題 `[角色][招式] 做什麼`，內容先給主人看過再開。
@@ -35,7 +35,7 @@
 4. 改共用檔案走 **PR**：開分支 `card-卡號`、PR 說明寫「對應 #卡號」、**至少一位組員 review**，不能合併自己的。
 5. 完成後留「完成」Comment 附實測證據，**請另一位組員驗收，由驗收的人 Close**（做的人不關自己的卡）。
 6. 事故（攻擊）用「事故紀錄」模板；自動化會自動開，人工補時間與證據，由當班的人驗收 Close。
-7. 用 **Projects 看板**（To do / In Progress / **In Review** / Done）追進度；移到 Done＝已驗收。
+7. **進度全看 Issue**：用 Issue 的狀態（open／closed）和標籤追蹤，不另外開看板；做完並由另一位組員驗收後才 Close。
 
 ## 部署步驟
 1. 部署 `infra/luanti-stack.yaml`，記下 Outputs：`InstanceId`、`SecurityGroupId`、`BackupBucketName`、`AlertTopic`。
