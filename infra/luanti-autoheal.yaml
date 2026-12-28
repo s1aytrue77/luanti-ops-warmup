@@ -130,7 +130,7 @@ Resources:
       ConfigRuleName: !Sub "${AWS::StackName}-game-port-open"
       Description: "遊戲安全群組必須保留 UDP 遊戲埠；被刪即判定 NON_COMPLIANT"
       InputParameters: {port: !Ref GamePort}
-      Scope: {ComplianceResourceTypes: ["AWS::EC2::SecurityGroup"]}
+      Scope: {ComplianceResourceTypes: ["AWS::EC2::SecurityGroup"], ComplianceResourceId: !Ref SecurityGroupId}
       Source:
         Owner: CUSTOM_LAMBDA
         SourceIdentifier: !GetAtt EvaluatorFunction.Arn
@@ -216,14 +216,14 @@ Resources:
                               restored.append(dm['Key'])
                       gh_issue('[E4] 備份被刪 — 已自動還原',
                                '偵測時間：%s\n服務：S3 版本控制\n自動動作：移除 DeleteMarker，救回最新存檔\n還原檔案：%s' % (tpe(), ', '.join(restored) or '（當下無最新刪除標記）'),
-                               ['E4', 'auto-remediated'])
+                               ['E4 刪備份', 'auto-remediated'])
                       return
                   if (m.get('AlarmName') or '').endswith('-E2-memory-high') and m.get('NewStateValue') == 'ALARM':
                       ssm.send_command(InstanceIds=[I], DocumentName='AWS-RunShellScript',
                                        Parameters={'commands': ['systemctl restart luanti || docker restart luanti || true']})
                       gh_issue('[E2] 資源過載（%s）— 已自動重啟' % m.get('AlarmName'),
                                '偵測時間：%s\n告警：%s\n自動動作：SSM 重啟遊戲容器' % (tpe(), (m.get('NewStateReason') or '')[:300]),
-                               ['E2', 'auto-remediated'])
+                               ['E2 灌記憶體', 'auto-remediated'])
                       return
                   return
 
@@ -235,7 +235,7 @@ Resources:
                       ec2.start_instances(InstanceIds=[I])
                       gh_issue('[E1] 遊戲主機被停機 — 已自動重啟',
                                '偵測時間：%s\n狀態：%s\n自動動作：start-instances 重新開機' % (tpe(), d.get('state')),
-                               ['E1', 'auto-remediated'])
+                               ['E1 停機', 'auto-remediated'])
                   return
 
               # ---- E3: AWS Config says the SG is NON_COMPLIANT (game port rule missing) ----
