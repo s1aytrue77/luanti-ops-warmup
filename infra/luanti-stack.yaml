@@ -11,7 +11,7 @@ Parameters:
     Default: t3.small
     AllowedValues: [t3.micro, t3.small, c7i-flex.large, m7i-flex.large]
   AzIndex: {Type: String, Default: "0", AllowedValues: ["0", "1", "2"], Description: "Change this if the instance type is not offered in the zone"}
-  MapGenerator: {Type: String, Default: flat, AllowedValues: [flat, v7, valleys], Description: "flat is the easiest for building"}
+  MapGenerator: {Type: String, Default: v7, AllowedValues: [flat, v7, valleys], Description: "v7 is the normal survival map (mountains, caves); flat is for building tests"}
   BackupMinutes: {Type: String, Default: "5", AllowedValues: ["2", "5", "10", "15", "30"]}
   MemoryAlarmPercent: {Type: Number, Default: 75}
   MonthlyBudgetUsd: {Type: Number, Default: 20}
@@ -246,9 +246,9 @@ Resources:
               max_users = 40
               name = $ADMIN_NAME
               disallow_empty_password = true
-              default_privs = interact, shout, fly, fast
-              creative_mode = true
-              enable_damage = false
+              default_privs = interact, shout
+              creative_mode = false
+              enable_damage = true
               time_speed = 0
               world_start_time = 12000
               mg_name = $MAPGEN
