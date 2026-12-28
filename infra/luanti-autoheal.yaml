@@ -246,10 +246,11 @@ Resources:
                               'IpRanges': [{'CidrIp': '0.0.0.0/0', 'Description': 'Luanti game port (auto-restored)'}]}])
                           act = '已加回 UDP %d 規則' % port
                       except Exception as e:
-                          act = '規則可能已存在：%s' % e
+                          print('E3 authorize error:', e)
+                          act = '規則可能已存在，詳見 Lambda 日誌'
                       gh_issue('[E3] 防火牆規則被刪 — 已自動還原',
-                               '偵測時間：%s\n偵測來源：AWS Config 合規規則\n安全群組：%s\n自動動作：%s' % (tpe(), SG, act),
-                               ['E3', 'auto-remediated'])
+                               '偵測時間：%s\n偵測來源：AWS Config 合規規則\n自動動作：%s' % (tpe(), act),
+                               ['E3 刪防火牆', 'auto-remediated'])
                   return
 
               print('unhandled event:', json.dumps(event)[:400])
