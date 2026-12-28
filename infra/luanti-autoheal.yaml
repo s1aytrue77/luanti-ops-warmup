@@ -217,7 +217,7 @@ Resources:
                                '偵測時間：%s\n服務：S3 版本控制\n自動動作：移除 DeleteMarker，救回最新存檔\n還原檔案：%s' % (tpe(), ', '.join(restored) or '（當下無最新刪除標記）'),
                                ['E4', 'auto-remediated'])
                       return
-                  if m.get('AlarmName') and m.get('NewStateValue') == 'ALARM':
+                  if (m.get('AlarmName') or '').endswith('-E2-memory-high') and m.get('NewStateValue') == 'ALARM':
                       ssm.send_command(InstanceIds=[I], DocumentName='AWS-RunShellScript',
                                        Parameters={'commands': ['systemctl restart luanti || docker restart luanti || true']})
                       gh_issue('[E2] 資源過載（%s）— 已自動重啟' % m.get('AlarmName'),
