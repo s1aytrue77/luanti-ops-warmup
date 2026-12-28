@@ -1,0 +1,31 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Luanti ops warm-up - block one IP range from the game port (R3, E6)
+# 用法：有人鬧場時，從 Flow Logs 查出來源 IP，部署這個堆疊就會封鎖他。
+#   封鎖：建立堆疊 luanti-ops-block-ip，填下面兩個參數
+#   解除：刪掉堆疊 luanti-ops-block-ip
+# 注意：
+#   - 只封鎖 UDP 遊戲埠，不影響 Session Manager
+#   - 教室或家裡的人常共用同一個對外 IP，封鎖前先確認不會擋到自己人
+#   - IP 只在部署時填，不要寫進這個檔案（repo 是公開的）
+
+Parameters:
+  NetworkAclId:
+    Type: String
+    AllowedPattern: ^acl-[0-9a-f]+$
+    Description: NaclId from the Outputs of the luanti-ops stack
+  BlockCidr:
+    Type: String
+    AllowedPattern: ^([0-9]{1,3}\.){3}[0-9]{1,3}/(2[4-9]|3[0-2])$
+    Description: IP range to block, /24 or smaller. One IP is x.x.x.x/32
+
+Resources:
+  BlockRule:
+    Type: AWS::EC2::NetworkAclEntry
+    Properties:
+      NetworkAclId: !Ref NetworkAclId
+      RuleNumber: 50        # 主堆疊的允許規則是 100，數字小的先比對
+      Egress: false         # 只管進來的流量
+      Protocol: 17          # 17 = UDP
+      PortRange: {From: 30000, To: 30000}
+      CidrBlock: !Ref BlockCidr
+      RuleAction: deny
