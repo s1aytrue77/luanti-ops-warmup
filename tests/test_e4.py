@@ -1,4 +1,5 @@
 """Offline tests for the inline Lambda source. Run with unittest discovery."""
+import datetime
 import json
 import os
 import sys
@@ -68,6 +69,61 @@ class E4Tests(unittest.TestCase):
         self.pages.assert_called_with(Bucket='test', Prefix=self.key, PaginationConfig={'PageSize': 1})
         self.s3.delete_object.assert_called_once_with(Bucket='test', Key=self.key, VersionId='marker')
         self.issue.assert_called_once()
+
+    def test_issue_timeline(self):
+        self.record['eventTime'] = '2026-12-28T23:59:59.250Z'
+        clock = Mock(wraps=datetime)
+        clock.datetime = Mock(wraps=datetime.datetime)
+        tz = self.fn['E4_TZ']
+        clock.datetime.now.side_effect = [datetime.datetime(2026, 12, 29, 8, tzinfo=tz),
+                                          datetime.datetime(2026, 12, 29, 8, 0, 2, tzinfo=tz)]
+        with patch.dict(self.fn, datetime=clock):
+            self.invoke()
+        body = self.issue.call_args.args[1]
+        self.assertIn('事故發生時間：2026-12-29 07:59:59.250+08:00', body)
+        self.assertIn('偵測時間：2026-12-29 08:00:00.000+08:00', body)
+        self.assertIn('復原完成時間：2026-12-29 08:00:02.000+08:00', body)
+        self.assertIn('復原耗時（發生至完成）：2.750 秒', body)
+
+    def test_missing_or_invalid_event_time(self):
+        for value in (None, 'invalid', '2026-12-28T12:00:00'):
+            with self.subTest(value=value):
+                if value is not None:
+                    self.record['eventTime'] = value
+                self.issue.reset_mock()
+                self.invoke()
+                self.issue.assert_called_once()
+                body = self.issue.call_args.args[1]
+                self.assertIn('事故發生時間：未知', body)
+                self.assertIn('復原耗時（發生至完成）：無法計算', body)
+
+    def test_e2_alarm_routing(self):
+        ssm = Mock()
+        clients = {'ssm': ssm, 's3': self.s3, 'ec2': Mock()}
+        self.fn['boto3'].client.side_effect = clients.__getitem__
+        for name, state, should_restart in [('test-E2-memory-high', 'ALARM', True),
+                                            ('test-E2-memory-high', 'OK', False),
+                                            ('test-other', 'ALARM', False)]:
+            with self.subTest(name=name, state=state):
+                ssm.reset_mock()
+                self.issue.reset_mock()
+                message = {'AlarmName': name, 'NewStateValue': state, 'NewStateReason': 'memory high'}
+                event = {'Records': [{'EventSource': 'aws:sns', 'Sns': {'Message': json.dumps(message)}}]}
+                with patch.dict(os.environ, BUCKET='test', INSTANCE_ID='test-instance', SG_ID=''), \
+                     patch.dict(self.fn, tpe=lambda: 'test time'):
+                    self.fn['handler'](event, self.ctx)
+                self.assertEqual(self.s3.mock_calls, [])
+                if should_restart:
+                    ssm.send_command.assert_called_once_with(
+                        InstanceIds=['test-instance'], DocumentName='AWS-RunShellScript',
+                        Parameters={'commands': ['systemctl restart luanti || docker restart luanti || true']})
+                    self.issue.assert_called_once_with(
+                        '[E2] 資源過載（test-E2-memory-high）— 已自動重啟',
+                        '偵測時間：test time\n告警：memory high\n自動動作：SSM 重啟遊戲容器',
+                        ['E2 灌記憶體', 'auto-remediated'])
+                else:
+                    ssm.send_command.assert_not_called()
+                    self.issue.assert_not_called()
 
     def test_unrelated_events(self):
         for bucket, key, version in [('other', self.key, 'marker'), ('test', self.key+'x', 'marker'),

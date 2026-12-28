@@ -197,6 +197,25 @@ Resources:
                   print('github error:', e)
 
           E4_KEY = 'world/world.tar.gz'
+          E4_TZ = datetime.timezone(datetime.timedelta(hours=8))
+
+          def e4_timeline(event_time, detected, restored):
+              occurred = None
+              if isinstance(event_time, str):
+                  try:
+                      parsed = datetime.datetime.fromisoformat(event_time)
+                      if parsed.tzinfo is not None:
+                          occurred = parsed.astimezone(E4_TZ)
+                  except (ValueError, OverflowError):
+                      pass
+              def stamp(value):
+                  return value.isoformat(sep=' ', timespec='milliseconds')
+              duration = '無法計算'
+              if occurred is not None and restored >= occurred:
+                  duration = f'{(restored - occurred).total_seconds():.3f} 秒'
+              return (f'事故發生時間：{stamp(occurred) if occurred else "未知"}\n'
+                      f'偵測時間：{stamp(detected)}\n復原完成時間：{stamp(restored)}\n'
+                      f'復原耗時（發生至完成）：{duration}')
 
           def e4_predecessor(s3, bucket, marker, ctx):
               # One entry per page preserves S3's order across the two SDK arrays.
@@ -237,6 +256,7 @@ Resources:
               if not isinstance(marker, str) or not marker.strip() or marker == 'null':
                   print('E4 s3=invalid_marker github=skipped')
                   return
+              detected = datetime.datetime.now(E4_TZ)
               expected = e4_predecessor(s3, bucket, marker, ctx)
               if not expected or expected == marker or e4_predecessor(s3, bucket, marker, ctx) != expected:
                   print('E4 s3=stale_or_unresolved github=skipped')
@@ -248,9 +268,11 @@ Resources:
               if current.get('VersionId') != expected or current.get('ContentLength', 0) <= 0:
                   print('E4 s3=verification_mismatch github=skipped')
                   return
+              restored = datetime.datetime.now(E4_TZ)
               print('E4 s3=restored')
+              timeline = e4_timeline(record.get('eventTime'), detected, restored)
               # R6 helper returns None for both success and failure.
-              gh_issue('[E4] 備份被刪 — 已自動還原', '已驗證目前存檔版本與大小。',
+              gh_issue('[E4] 備份被刪 — 已自動還原', '已驗證目前存檔版本與大小。\n' + timeline,
                        ['E4 刪備份', 'auto-remediated'])
               print('E4 github=attempted_status_unknown')
 
