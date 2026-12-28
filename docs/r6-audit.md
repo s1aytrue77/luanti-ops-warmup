@@ -40,6 +40,39 @@ fields eventTime, userIdentity.accountId, requestParameters.roleSessionName, res
 自動修復也會出現在結果裡（`StartInstances`、`SendCommand`、`AuthorizeSecurityGroupIngress`、`DeleteObject`），
 `userIdentity.arn` 有 `RemediationRole` 的是我們自己的 Lambda，不是攻擊手。
 
+### R6-ATTACK 跳板主機做了什麼（`attacker-action` 告警響時用）
+
+```
+fields eventTime, eventName, userIdentity.arn, sourceIPAddress, errorCode
+| filter userIdentity.arn like /\/i-[0-9a-f]+$/
+| filter eventName not like /^(Describe|Get|List|Lookup|Put|Update)/
+| sort @timestamp asc
+```
+
+身分結尾是 `/i-…` 代表從 EC2 主機發出。遊戲主機自己也算，但它不會停機、改防火牆或刪備份。
+
+## 遊戲日誌（`/luanti/luanti-ops/server`）
+
+### R6-E5 誰在大量挖掘
+
+```
+fields @timestamp, @message
+| filter @message like / digs /
+| parse @message /: (?<player>\S+) digs (?<node>\S+) at/
+| stats count(*) as dig_count, min(@timestamp) as first_dig by player
+| sort dig_count desc
+```
+
+### R6-E6 哪些 IP 一直加入
+
+```
+fields @timestamp, @message
+| filter @message like /joins game/
+| parse @message /\[(?<ip>[^\]]+)\] joins game/
+| stats count(*) as join_count by ip
+| sort join_count desc
+```
+
 ## AWS Config：改前改後長什麼樣子
 
 主控台：Config → 資源 → 選安全群組 → 資源時間軸。或在 CloudShell：
