@@ -428,6 +428,9 @@ Resources:
   # ---------- Audit (R6) ----------
   TrailBucket:
     Type: AWS::S3::Bucket
+    # 刪堆疊時保留稽核紀錄（30 天後自動過期），空桶要手動刪
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
       LifecycleConfiguration: {Rules: [{Id: expire, Status: Enabled, ExpirationInDays: 30}]}
@@ -463,15 +466,21 @@ Resources:
     Properties:
       IsLogging: true
       S3BucketName: !Ref TrailBucket
-      IsMultiRegionTrail: false
-      IncludeGlobalServiceEvents: false
+      # 切換角色（AssumeRole）算讀取事件，也可能記在別的區域，所以多區域、讀寫都要記
+      IsMultiRegionTrail: true
+      IncludeGlobalServiceEvents: true
       EnableLogFileValidation: true
       CloudWatchLogsLogGroupArn: !GetAtt TrailLogGroup.Arn
       CloudWatchLogsRoleArn: !GetAtt TrailRole.Arn
-      EventSelectors:
-        - ReadWriteType: WriteOnly
-          IncludeManagementEvents: true
-          DataResources: [{Type: "AWS::S3::Object", Values: [!Sub "${BackupBucket.Arn}/"]}]
+      AdvancedEventSelectors:
+        - Name: management-events
+          FieldSelectors: [{Field: eventCategory, Equals: [Management]}]
+        - Name: backup-bucket-writes
+          FieldSelectors:
+            - {Field: eventCategory, Equals: [Data]}
+            - {Field: resources.type, Equals: ["AWS::S3::Object"]}
+            - {Field: readOnly, Equals: ["false"]}
+            - {Field: resources.ARN, StartsWith: [!Sub "${BackupBucket.Arn}/"]}
       Tags: [{Key: Name, Value: !Ref "AWS::StackName"}, {Key: !Ref TagKey, Value: !Ref TagValue}]
   JoinFilter:
     Type: AWS::Logs::MetricFilter
