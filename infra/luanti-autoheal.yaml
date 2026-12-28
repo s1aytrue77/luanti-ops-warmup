@@ -5,7 +5,7 @@ Parameters:
   SecurityGroupId: {Type: AWS::EC2::SecurityGroup::Id, Description: "遊戲安全群組 ID（Outputs SecurityGroupId）"}
   BackupBucket: {Type: String, Description: "備份桶名（Outputs BackupBucketName）"}
   AlertTopicArn: {Type: String, Description: "主 stack 的告警 SNS ARN（Outputs AlertTopic）；S3 刪除與告警經此轉給 Lambda"}
-  GitHubRepo: {Type: String, Default: "s1aytrue77/luanti-team", Description: "owner/repo，自動開 Issue 的目標"}
+  GitHubRepo: {Type: String, Default: "s1aytrue77/luanti-ops-warmup", Description: "owner/repo，自動開 Issue 的目標"}
   GamePort: {Type: Number, Default: 30000}
   TagKey: {Type: String, Default: Project}
   TagValue: {Type: String, Default: luanti-warmup}
@@ -173,10 +173,27 @@ Resources:
       Tags: [{Key: !Ref TagKey, Value: !Ref TagValue}]
       Code:
         ZipFile: |
-          import boto3, json, os, urllib.request, datetime
+          import boto3, json, os, re, urllib.request, urllib.parse, datetime
 
           def tpe():
               return (datetime.datetime.utcnow() + datetime.timedelta(hours=8)).strftime('%Y-%m-%d %H:%M:%S')
+
+          def redact(t):
+              # repo 是公開的：桶名、資源 ID、帳號、IP、email 都遮掉
+              if os.environ.get('BUCKET'):
+                  t = t.replace(os.environ['BUCKET'], '<備份桶>')
+              t = re.sub(r'(?<![0-9A-Za-z])(i|sg|vol|eni)-[0-9a-f]{8,17}(?![0-9a-f])', r'\1-***', t)
+              t = re.sub(r'(?<![0-9])[0-9]{12}(?![0-9])', '***', t)
+              t = re.sub(r'(?<![0-9.])([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}(?![0-9.])', r'\1.x', t)
+              return re.sub(r'[^@\s]+@[^@\s]+\.[A-Za-z]+', '<email>', t)
+
+          def gh_api(token, path, data=None):
+              req = urllib.request.Request('https://api.github.com/repos/%s/issues%s' % (os.environ['GH_REPO'], path),
+                  data=json.dumps(data).encode() if data else None,
+                  headers={'Authorization': 'Bearer %s' % token, 'Accept': 'application/vnd.github+json',
+                           'User-Agent': 'luanti-autoheal', 'Content-Type': 'application/json'})
+              with urllib.request.urlopen(req, timeout=10) as r:
+                  return json.load(r)
 
           def gh_issue(title, body, labels):
               repo = os.environ.get('GH_REPO', ''); sec = os.environ.get('TOKEN_SECRET', '')
@@ -187,12 +204,17 @@ Resources:
                   token = json.loads(s).get('token') if s.startswith('{') else s
                   if not token or token == 'REPLACE_ME':
                       print('github token not set yet'); return
-                  data = json.dumps({'title': title, 'body': body, 'labels': labels}).encode()
-                  req = urllib.request.Request('https://api.github.com/repos/%s/issues' % repo, data=data,
-                      headers={'Authorization': 'Bearer %s' % token, 'Accept': 'application/vnd.github+json',
-                               'User-Agent': 'luanti-autoheal', 'Content-Type': 'application/json'})
-                  with urllib.request.urlopen(req, timeout=10) as r:
-                      print('issue created:', json.load(r).get('html_url'))
+                  title = redact(title)
+                  body = redact(body) + '\n\n---\n自動開立。請當班的人補上：實際發生時間、操作者（R6 查）、遮好的截圖。'
+                  # 5 分鐘內開過同標題的 Issue 就改成留言，不重複開
+                  q = urllib.parse.urlencode({'state': 'open', 'labels': 'auto-remediated', 'per_page': 30})
+                  now = datetime.datetime.now(datetime.timezone.utc)
+                  for i in gh_api(token, '?' + q):
+                      made = datetime.datetime.fromisoformat(i['created_at'].replace('Z', '+00:00'))
+                      if i['title'] == title and (now - made).total_seconds() < 300:
+                          gh_api(token, '/%d/comments' % i['number'], {'body': '又觸發一次\n\n' + body})
+                          print('commented on issue', i['number']); return
+                  print('issue created:', gh_api(token, '', {'title': title, 'body': body, 'labels': labels + ['incident']}).get('html_url'))
               except Exception as e:
                   print('github error:', e)
 
