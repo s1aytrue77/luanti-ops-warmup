@@ -206,6 +206,7 @@ Resources:
               if recs and recs[0].get('EventSource') == 'aws:sns':
                   try: m = json.loads(recs[0]['Sns']['Message'])
                   except Exception: m = {}
+                  if not isinstance(m, dict): m = {}  # plain-text notices (e.g. [E3] ... by ...) are not alarms
                   if m.get('Records') and m['Records'][0].get('eventSource') == 'aws:s3':
                       restored = []
                       r = s3.list_object_versions(Bucket=B, Prefix='world/')
