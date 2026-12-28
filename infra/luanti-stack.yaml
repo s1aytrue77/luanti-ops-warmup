@@ -1,0 +1,826 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Luanti ops exercise - game server, backup, monitoring, audit (T01-T22)
+Parameters:
+  AlertEmail: {Type: String, Description: "Email for alarms and budget (more can be added later)", AllowedPattern: "[^@ ]+@[^@ ]+[.][^@ ]+"}
+  AdminName: {Type: String, Default: admin, Description: "In-game admin name. Log in with this name FIRST and set its password", AllowedPattern: "[A-Za-z0-9_-]{1,19}"}
+  TagKey: {Type: String, Default: Project, Description: "Tag key required by the teacher"}
+  TagValue: {Type: String, Default: luanti-warmup, Description: "Tag value required by the teacher"}
+  LuantiVersion: {Type: String, Default: 5.18.1, Description: "Must match the client version the teacher chose", AllowedPattern: "[0-9]+[.][0-9]+[.][0-9]+"}
+  InstanceType:
+    Type: String
+    Default: t3.small
+    AllowedValues: [t3.micro, t3.small, c7i-flex.large, m7i-flex.large]
+  AzIndex: {Type: String, Default: "0", AllowedValues: ["0", "1", "2"], Description: "Change this if the instance type is not offered in the zone"}
+  MapGenerator: {Type: String, Default: flat, AllowedValues: [flat, v7, valleys], Description: "flat is the easiest for building"}
+  BackupMinutes: {Type: String, Default: "5", AllowedValues: ["2", "5", "10", "15", "30"]}
+  MemoryAlarmPercent: {Type: Number, Default: 75}
+  MonthlyBudgetUsd: {Type: Number, Default: 20}
+  GameRef: {Type: String, Default: 9e895af6e9feb98332fa1a778001442f5669bc20, Description: "Minetest Game commit (leave as is)"}
+  AmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+Resources:
+  # ---------- Network (R3) ----------
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties: {CidrBlock: 10.30.0.0/16, EnableDnsSupport: true, EnableDnsHostnames: true, Tags: [{Key: Name, Value: !Ref "AWS::StackName"}, {Key: !Ref TagKey, Value: !Ref TagValue}]}
+  Igw:
+    Type: AWS::EC2::InternetGateway
+    Properties: {Tags: [{Key: Name, Value: !Ref "AWS::StackName"}, {Key: !Ref TagKey, Value: !Ref TagValue}]}
+  IgwAttach:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties: {VpcId: !Ref Vpc, InternetGatewayId: !Ref Igw}
+  Subnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.30.1.0/24
+      AvailabilityZone: !Select [!Ref AzIndex, !GetAZs ""]
+      MapPublicIpOnLaunch: true
+      Tags: [{Key: Name, Value: !Ref "AWS::StackName"}, {Key: !Ref TagKey, Value: !Ref TagValue}]
+  RouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties: {VpcId: !Ref Vpc, Tags: [{Key: Name, Value: !Ref "AWS::StackName"}, {Key: !Ref TagKey, Value: !Ref TagValue}]}
+  DefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: IgwAttach
+    Properties: {RouteTableId: !Ref RouteTable, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref Igw}
+  SubnetRoute:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref Subnet, RouteTableId: !Ref RouteTable}
+  Nacl:
+    Type: AWS::EC2::NetworkAcl
+    Properties: {VpcId: !Ref Vpc, Tags: [{Key: Name, Value: !Ref "AWS::StackName"}, {Key: !Ref TagKey, Value: !Ref TagValue}]}
+  NaclIn:
+    Type: AWS::EC2::NetworkAclEntry
+    Properties: {NetworkAclId: !Ref Nacl, RuleNumber: 100, Protocol: -1, RuleAction: allow, CidrBlock: 0.0.0.0/0}
+  NaclOut:
+    Type: AWS::EC2::NetworkAclEntry
+    Properties: {NetworkAclId: !Ref Nacl, RuleNumber: 100, Protocol: -1, RuleAction: allow, Egress: true, CidrBlock: 0.0.0.0/0}
+  SubnetNacl:
+    Type: AWS::EC2::SubnetNetworkAclAssociation
+    DependsOn: [NaclIn, NaclOut]
+    Properties: {SubnetId: !Ref Subnet, NetworkAclId: !Ref Nacl}
+  GameSg:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Luanti game port only (no SSH)
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - {IpProtocol: udp, FromPort: 30000, ToPort: 30000, CidrIp: 0.0.0.0/0, Description: Luanti game port}
+      Tags: [{Key: Name, Value: !Ref "AWS::StackName"}, {Key: !Ref TagKey, Value: !Ref TagValue}]
+  FlowLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub "/luanti/${AWS::StackName}/flowlogs", RetentionInDays: 14}
+  FlowRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Statement: [{Effect: Allow, Principal: {Service: vpc-flow-logs.amazonaws.com}, Action: sts:AssumeRole}]
+      Policies:
+        - PolicyName: logs
+          PolicyDocument:
+            Statement: [{Effect: Allow, Action: [logs:CreateLogStream, logs:PutLogEvents, logs:DescribeLogGroups, logs:DescribeLogStreams], Resource: "*"}]
+  FlowLog:
+    Type: AWS::EC2::FlowLog
+    Properties:
+      ResourceType: VPC
+      ResourceId: !Ref Vpc
+      TrafficType: ALL
+      MaxAggregationInterval: 60
+      LogDestinationType: cloud-watch-logs
+      LogGroupName: !Ref FlowLogGroup
+      DeliverLogsPermissionArn: !GetAtt FlowRole.Arn
+      Tags: [{Key: Name, Value: !Ref "AWS::StackName"}, {Key: !Ref TagKey, Value: !Ref TagValue}]
+  # ---------- Alerts (R5) ----------
+  Alerts:
+    Type: AWS::SNS::Topic
+    Properties: {Tags: [{Key: Name, Value: !Ref "AWS::StackName"}, {Key: !Ref TagKey, Value: !Ref TagValue}]}
+  AlertsMail:
+    Type: AWS::SNS::Subscription
+    Properties: {TopicArn: !Ref Alerts, Protocol: email, Endpoint: !Ref AlertEmail}
+  AlertsPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref Alerts]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Sid: events, Effect: Allow, Principal: {Service: events.amazonaws.com}, Action: sns:Publish, Resource: !Ref Alerts}
+          - Sid: alarmsAndS3
+            Effect: Allow
+            Principal: {Service: [cloudwatch.amazonaws.com, s3.amazonaws.com]}
+            Action: sns:Publish
+            Resource: !Ref Alerts
+            Condition: {StringEquals: {"aws:SourceAccount": !Ref "AWS::AccountId"}}
+  # ---------- Storage (R4) ----------
+  BackupBucket:
+    Type: AWS::S3::Bucket
+    DependsOn: AlertsPolicy
+    Properties:
+      VersioningConfiguration: {Status: Enabled}
+      BucketEncryption: {ServerSideEncryptionConfiguration: [{ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}}]}
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+      NotificationConfiguration:
+        TopicConfigurations: [{Event: "s3:ObjectRemoved:*", Topic: !Ref Alerts}]
+      LifecycleConfiguration:
+        Rules:
+          - Id: old-backups-to-cheaper-class
+            Status: Enabled
+            Prefix: world/
+            NoncurrentVersionTransitions: [{StorageClass: GLACIER_IR, TransitionInDays: 7}]
+            NoncurrentVersionExpiration: {NoncurrentDays: 100}
+      Tags: [{Key: Name, Value: !Ref "AWS::StackName"}, {Key: !Ref TagKey, Value: !Ref TagValue}]
+  MediaBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: false, IgnorePublicAcls: true, RestrictPublicBuckets: false}
+      Tags: [{Key: Name, Value: !Ref "AWS::StackName"}, {Key: !Ref TagKey, Value: !Ref TagValue}]
+  MediaPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref MediaBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{Sid: PlayersDownloadTextures, Effect: Allow, Principal: "*", Action: s3:GetObject, Resource: !Sub "${MediaBucket.Arn}/*"}]
+  SnapshotRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Statement: [{Effect: Allow, Principal: {Service: dlm.amazonaws.com}, Action: sts:AssumeRole}]
+      ManagedPolicyArns: [!Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSDataLifecycleManagerServiceRole"]
+  Snapshots:
+    Type: AWS::DLM::LifecyclePolicy
+    Properties:
+      Description: Hourly disk snapshots of the game server
+      State: ENABLED
+      ExecutionRoleArn: !GetAtt SnapshotRole.Arn
+      PolicyDetails:
+        ResourceTypes: [VOLUME]
+        TargetTags: [{Key: Name, Value: !Ref "AWS::StackName"}]
+        Schedules:
+          - Name: hourly
+            CopyTags: true
+            CreateRule: {Interval: 1, IntervalUnit: HOURS}
+            RetainRule: {Count: 6}
+  # ---------- Server (R2) ----------
+  ServerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub "/luanti/${AWS::StackName}/server", RetentionInDays: 14}
+  ServerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Statement: [{Effect: Allow, Principal: {Service: ec2.amazonaws.com}, Action: sts:AssumeRole}]
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/CloudWatchAgentServerPolicy"
+      Policies:
+        - PolicyName: own-buckets-no-delete
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - {Effect: Allow, Action: [s3:PutObject, s3:GetObject, s3:GetObjectVersion], Resource: [!Sub "${BackupBucket.Arn}/*", !Sub "${MediaBucket.Arn}/*"]}
+              - {Effect: Allow, Action: [s3:ListBucket, s3:ListBucketVersions], Resource: [!GetAtt BackupBucket.Arn, !GetAtt MediaBucket.Arn]}
+  ServerProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties: {Roles: [!Ref ServerRole]}
+  GameServer:
+    Type: AWS::EC2::Instance
+    DependsOn: [DefaultRoute, SubnetRoute, SubnetNacl, ServerLogGroup, MediaPolicy]
+    CreationPolicy: {ResourceSignal: {Timeout: PT15M}}
+    Properties:
+      ImageId: !Ref AmiId
+      InstanceType: !Ref InstanceType
+      SubnetId: !Ref Subnet
+      SecurityGroupIds: [!Ref GameSg]
+      IamInstanceProfile: !Ref ServerProfile
+      MetadataOptions: {HttpTokens: required, HttpPutResponseHopLimit: 1}
+      PropagateTagsToVolumeOnCreation: true
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: {VolumeType: gp3, VolumeSize: 20, Encrypted: true}
+      Tags: [{Key: Name, Value: !Ref "AWS::StackName"}, {Key: !Ref TagKey, Value: !Ref TagValue}]
+      UserData:
+        Fn::Base64: !Join
+          - ""
+          - - !Sub |
+              #!/bin/bash
+              cat > /etc/luanti.env <<'EOF'
+              PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+              STACK=${AWS::StackName}
+              REGION=${AWS::Region}
+              BACKUP_BUCKET=${BackupBucket}
+              MEDIA_BUCKET=${MediaBucket}
+              MEDIA_URL=https://${MediaBucket.RegionalDomainName}/
+              LUANTI_VERSION=${LuantiVersion}
+              ADMIN_NAME=${AdminName}
+              MAPGEN=${MapGenerator}
+              BACKUP_MINUTES=${BackupMinutes}
+              GAME_REF=${GameRef}
+              EOF
+            - |
+              #!/bin/bash
+              # Runs once at first boot. After that systemd starts everything on every boot.
+              set -euxo pipefail
+              . /etc/luanti.env
+              trap '/opt/aws/bin/cfn-signal -e 1 --stack "$STACK" --resource GameServer --region "$REGION"' ERR
+              timedatectl set-timezone Asia/Taipei
+              dnf install -y docker amazon-cloudwatch-agent sqlite tar gzip
+              if [ ! -f /swapfile ]; then
+                dd if=/dev/zero of=/swapfile bs=1M count=1024
+                chmod 600 /swapfile; mkswap /swapfile; swapon /swapfile
+                echo '/swapfile none swap sw 0 0' >> /etc/fstab
+              fi
+              B=/srv/luanti
+              mkdir -p $B/games/minetest_game $B/conf $B/data
+              curl -fsSL --retry 5 "https://github.com/luanti-org/minetest_game/archive/$GAME_REF.tar.gz" \
+                | tar xz --strip-components=1 -C $B/games/minetest_game
+
+              cat > $B/conf/minetest.conf <<EOC
+              server_name = $STACK
+              motd = Welcome to $STACK
+              port = 30000
+              ipv6_server = false
+              server_announce = false
+              max_users = 40
+              name = $ADMIN_NAME
+              disallow_empty_password = true
+              default_privs = interact, shout, fly, fast
+              creative_mode = true
+              enable_damage = false
+              time_speed = 0
+              world_start_time = 12000
+              mg_name = $MAPGEN
+              enable_rollback_recording = true
+              prometheus_listener_address = 127.0.0.1:30000
+              remote_media = $MEDIA_URL
+              EOC
+              chown -R 30000:30000 $B/data
+
+              cat > /usr/local/bin/luanti-ready <<'EOS'
+              #!/bin/bash
+              # wait until the game answers (max 120 s)
+              for _ in $(seq 60); do
+                curl -fsS -m 3 http://127.0.0.1:30000/metrics >/dev/null 2>&1 && { echo READY; exit 0; }
+                sleep 2
+              done
+              echo NOT-READY; exit 1
+              EOS
+
+              cat > /usr/local/bin/luanti-backup <<'EOS'
+              #!/bin/bash
+              # consistent hot backup of the world -> S3 (every upload is a new version)
+              set -euo pipefail
+              . /etc/luanti.env
+              W=${WORLD_DIR:-/srv/luanti/data/world}
+              exec 9>/run/luanti-world.lock; flock -w 120 9
+              T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+              mkdir "$T/world"
+              for f in "$W"/*; do
+                n=$(basename "$f")
+                case "$n" in
+                  *.sqlite) sqlite3 "$f" ".timeout 10000" ".backup '$T/world/$n'" ;;
+                  *-journal|*-wal|*-shm) ;;
+                  *) cp -a "$f" "$T/world/" ;;
+                esac
+              done
+              [ -s "$T/world/map.sqlite" ] || { echo "no map.sqlite, skip"; exit 1; }
+              tar czf "$T/world.tar.gz" -C "$T" world
+              aws s3 cp --only-show-errors --region "$REGION" "$T/world.tar.gz" "s3://$BACKUP_BUCKET/world/world.tar.gz"
+              echo "backup OK $(date '+%F %T') $(stat -c %s "$T/world.tar.gz") bytes"
+              EOS
+
+              cat > /usr/local/bin/luanti-restore <<'EOS'
+              #!/bin/bash
+              # luanti-restore latest | HH:MM | "YYYY-MM-DD HH:MM" | <S3 version id>
+              set -euo pipefail
+              . /etc/luanti.env
+              D=${DATA_DIR:-/srv/luanti/data}
+              WANT=${1:-latest}
+              exec 9>/run/luanti-world.lock; flock -w 120 9
+              LIST=$(aws s3api list-object-versions --region "$REGION" --bucket "$BACKUP_BUCKET" \
+                --prefix world/world.tar.gz --query 'Versions[].[LastModified,VersionId]' --output text | sort)
+              case "$WANT" in
+                latest) V=$(echo "$LIST" | tail -1 | awk '{print $2}') ;;
+                *:*) E=$(date -u -d "@$(date -d "$WANT" +%s)" +%Y-%m-%dT%H:%M:%S)
+                     V=$(echo "$LIST" | awk -v e="$E" 'substr($1,1,19) <= e {v=$2} END {print v}') ;;
+                *) V=$WANT ;;
+              esac
+              [ -n "$V" ] && [ "$V" != None ] || { echo "no backup at or before $WANT"; exit 1; }
+              AT=$(echo "$LIST" | awk -v v="$V" '$2==v {print $1}')
+              T=$(mktemp -d "$D/.restore.XXXX"); trap 'rm -rf "$T"' EXIT
+              aws s3api get-object --region "$REGION" --bucket "$BACKUP_BUCKET" --key world/world.tar.gz \
+                --version-id "$V" "$T/w.tgz" >/dev/null
+              tar xzf "$T/w.tgz" -C "$T"
+              [ "$(sqlite3 "$T/world/map.sqlite" 'PRAGMA quick_check')" = ok ] || { echo "backup damaged, nothing changed"; exit 1; }
+              systemctl stop luanti
+              OLD="$D/world.before-$(date +%m%d-%H%M%S)"
+              [ -d "$D/world" ] && mv "$D/world" "$OLD"
+              mv "$T/world" "$D/world"
+              chown -R 30000:30000 "$D/world"
+              systemctl start luanti
+              luanti-ready
+              echo "RESTORED version of $(date -d "$AT" '+%F %T') (old world kept in $OLD)"
+              EOS
+
+              cat > /usr/local/bin/luanti-metrics <<'EOS'
+              #!/bin/bash
+              # players online + heartbeat -> CloudWatch, once a minute
+              . /etc/luanti.env
+              UP=0; N=0
+              if M=$(curl -fsS -m 5 http://127.0.0.1:30000/metrics); then
+                UP=1; N=$(echo "$M" | awk '$1=="minetest_core_player_number"{print int($2)}')
+              fi
+              D="Dimensions=[{Name=Stack,Value=$STACK}]"
+              aws cloudwatch put-metric-data --region "$REGION" --namespace Luanti --metric-data \
+                "MetricName=ServerUp,Value=$UP,$D" "MetricName=PlayersOnline,Value=${N:-0},$D"
+              EOS
+
+              cat > /usr/local/bin/luanti-media <<'EOS'
+              #!/usr/bin/python3
+              # publish game media to S3: each file is named by its SHA1, index.mth lists them
+              import hashlib, os, struct, subprocess, sys
+              env = dict(l.strip().split("=", 1) for l in open("/etc/luanti.env") if "=" in l)
+              src = sys.argv[1] if len(sys.argv) > 1 else "/srv/luanti/games/minetest_game/mods"
+              out = sys.argv[2] if len(sys.argv) > 2 else "/srv/luanti/media"
+              ext = (".png", ".jpg", ".tga", ".ogg", ".x", ".b3d", ".obj", ".gltf", ".glb", ".tr", ".po", ".mo", ".ttf", ".woff")
+              os.makedirs(out, exist_ok=True)
+              seen = set()
+              for d, _, files in os.walk(src):
+                  if os.path.basename(d) not in ("textures", "sounds", "media", "models", "locale", "fonts"):
+                      continue
+                  for f in files:
+                      if f.endswith(ext):
+                          data = open(os.path.join(d, f), "rb").read()
+                          h = hashlib.sha1(data)
+                          if data and h.digest() not in seen:
+                              seen.add(h.digest())
+                              open(os.path.join(out, h.hexdigest()), "wb").write(data)
+              open(os.path.join(out, "index.mth"), "wb").write(struct.pack(">IH", 0x4D544853, 1) + b"".join(sorted(seen)))
+              print(len(seen), "media files")
+              if len(sys.argv) < 3:
+                  subprocess.check_call(["aws", "s3", "sync", "--only-show-errors", "--region", env["REGION"], out, "s3://" + env["MEDIA_BUCKET"]])
+              EOS
+              chmod 755 /usr/local/bin/luanti-*
+
+              cat > /etc/systemd/system/luanti.service <<EOS
+              [Unit]
+              Description=Luanti game server (official container)
+              Requires=docker.service
+              After=docker.service network-online.target
+              Wants=network-online.target
+              StartLimitIntervalSec=0
+              [Service]
+              ExecStartPre=-/usr/bin/docker rm -f luanti
+              ExecStart=/usr/bin/docker run --rm --name luanti --network host --oom-score-adj=-900 \
+                -e TZ=CST-8 -e LUANTI_GAME_PATH=/games \
+                -v $B/games:/games:ro -v $B/conf:/etc/minetest:ro -v $B/data:/var/lib/minetest \
+                ghcr.io/luanti-org/luanti:$LUANTI_VERSION \
+                --config /etc/minetest/minetest.conf --world /var/lib/minetest/world --gameid minetest \
+                --logfile /var/lib/minetest/debug.txt
+              ExecStop=/usr/bin/docker stop -t 30 luanti
+              Restart=always
+              RestartSec=3
+              [Install]
+              WantedBy=multi-user.target
+              EOS
+              timer() { # name, script, schedule
+                printf '[Unit]\nDescription=%s\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/%s\n' "$2" "$2" > "/etc/systemd/system/$1.service"
+                printf '[Unit]\nDescription=%s\n[Timer]\nOnCalendar=%s\nAccuracySec=1s\n[Install]\nWantedBy=timers.target\n' "$2" "$3" > "/etc/systemd/system/$1.timer"
+              }
+              timer luanti-metrics luanti-metrics '*:*:00'
+              timer luanti-backup luanti-backup "*:0/$BACKUP_MINUTES:30"
+
+              cat > /opt/aws/amazon-cloudwatch-agent/etc/luanti.json <<EOS
+              {"agent":{"metrics_collection_interval":60},
+               "metrics":{"namespace":"CWAgent","append_dimensions":{"InstanceId":"\${aws:InstanceId}"},
+                "aggregation_dimensions":[["InstanceId"]],
+                "metrics_collected":{"mem":{"measurement":["mem_used_percent"]},
+                 "disk":{"measurement":["used_percent"],"resources":["/"]}}},
+               "logs":{"logs_collected":{"files":{"collect_list":[
+                {"file_path":"$B/data/debug.txt","log_group_name":"/luanti/$STACK/server","log_stream_name":"{instance_id}"}]}}}}
+              EOS
+
+              systemctl daemon-reload
+              systemctl enable --now docker
+              docker pull -q "ghcr.io/luanti-org/luanti:$LUANTI_VERSION"
+              systemctl enable luanti
+              # Rebuilt machine? Take the newest world back from S3 before opening.
+              if aws s3api head-object --region "$REGION" --bucket "$BACKUP_BUCKET" --key world/world.tar.gz >/dev/null 2>&1; then
+                luanti-restore latest
+              else
+                systemctl start luanti; luanti-ready
+              fi
+              /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s \
+                -c file:/opt/aws/amazon-cloudwatch-agent/etc/luanti.json
+              luanti-media
+              sleep 10; luanti-backup
+              systemctl enable --now luanti-metrics.timer luanti-backup.timer
+              /opt/aws/bin/cfn-signal -e 0 --stack "$STACK" --resource GameServer --region "$REGION"
+  Eip:
+    Type: AWS::EC2::EIP
+    DependsOn: IgwAttach
+    Properties: {Domain: vpc, Tags: [{Key: Name, Value: !Ref "AWS::StackName"}, {Key: !Ref TagKey, Value: !Ref TagValue}]}
+  EipAttach:
+    Type: AWS::EC2::EIPAssociation
+    Properties: {AllocationId: !GetAtt Eip.AllocationId, InstanceId: !Ref GameServer}
+  # ---------- Audit (R6) ----------
+  TrailBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+      LifecycleConfiguration: {Rules: [{Id: expire, Status: Enabled, ExpirationInDays: 30}]}
+      Tags: [{Key: Name, Value: !Ref "AWS::StackName"}, {Key: !Ref TagKey, Value: !Ref TagValue}]
+  TrailBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref TrailBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Effect: Allow, Principal: {Service: cloudtrail.amazonaws.com}, Action: s3:GetBucketAcl, Resource: !GetAtt TrailBucket.Arn}
+          - Effect: Allow
+            Principal: {Service: cloudtrail.amazonaws.com}
+            Action: s3:PutObject
+            Resource: !Sub "${TrailBucket.Arn}/AWSLogs/${AWS::AccountId}/*"
+            Condition: {StringEquals: {"s3:x-amz-acl": bucket-owner-full-control}}
+  TrailLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub "/luanti/${AWS::StackName}/cloudtrail", RetentionInDays: 14}
+  TrailRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Statement: [{Effect: Allow, Principal: {Service: cloudtrail.amazonaws.com}, Action: sts:AssumeRole}]
+      Policies:
+        - PolicyName: logs
+          PolicyDocument:
+            Statement: [{Effect: Allow, Action: [logs:CreateLogStream, logs:PutLogEvents], Resource: !GetAtt TrailLogGroup.Arn}]
+  Trail:
+    Type: AWS::CloudTrail::Trail
+    DependsOn: TrailBucketPolicy
+    Properties:
+      IsLogging: true
+      S3BucketName: !Ref TrailBucket
+      IsMultiRegionTrail: false
+      IncludeGlobalServiceEvents: false
+      EnableLogFileValidation: true
+      CloudWatchLogsLogGroupArn: !GetAtt TrailLogGroup.Arn
+      CloudWatchLogsRoleArn: !GetAtt TrailRole.Arn
+      EventSelectors:
+        - ReadWriteType: WriteOnly
+          IncludeManagementEvents: true
+          DataResources: [{Type: "AWS::S3::Object", Values: [!Sub "${BackupBucket.Arn}/"]}]
+      Tags: [{Key: Name, Value: !Ref "AWS::StackName"}, {Key: !Ref TagKey, Value: !Ref TagValue}]
+  JoinFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref ServerLogGroup
+      FilterPattern: '"joins game. List of players"'
+      MetricTransformations: [{MetricNamespace: Luanti, MetricName: !Sub "PlayerJoins-${AWS::StackName}", MetricValue: "1", DefaultValue: 0}]
+  SgFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref TrailLogGroup
+      FilterPattern: '{ ($.eventName = AuthorizeSecurityGroup*) || ($.eventName = RevokeSecurityGroup*) || ($.eventName = ModifySecurityGroupRules) }'
+      MetricTransformations: [{MetricNamespace: Luanti, MetricName: !Sub "SecurityGroupChanges-${AWS::StackName}", MetricValue: "1", DefaultValue: 0}]
+  # ---------- Alarms (R5 / R6) ----------
+  ServerDownAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-E1-server-down"
+      AlarmDescription: E1 Game not answering. Run - ops.sh start
+      Namespace: Luanti
+      MetricName: ServerUp
+      Dimensions: [{Name: Stack, Value: !Ref "AWS::StackName"}]
+      Statistic: Minimum
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref Alerts]
+      OKActions: [!Ref Alerts]
+  MemoryAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-E2-memory-high"
+      AlarmDescription: E2 Memory high. Run - ops.sh mem
+      Namespace: CWAgent
+      MetricName: mem_used_percent
+      Dimensions: [{Name: InstanceId, Value: !Ref GameServer}]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: !Ref MemoryAlarmPercent
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alerts]
+      OKActions: [!Ref Alerts]
+  SgAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-E3-firewall-changed"
+      AlarmDescription: E3 Security group changed. Run - ops.sh fix-sg then ops.sh who
+      Namespace: Luanti
+      MetricName: !Sub "SecurityGroupChanges-${AWS::StackName}"
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alerts]
+  InstanceStateRule:
+    Type: AWS::Events::Rule
+    Properties:
+      EventPattern:
+        source: [aws.ec2]
+        detail-type: [EC2 Instance State-change Notification]
+        detail: {instance-id: [!Ref GameServer], state: [stopping, stopped, running, terminated]}
+      Targets:
+        - Id: mail
+          Arn: !Ref Alerts
+          InputTransformer:
+            InputPathsMap: {state: $.detail.state, time: $.time}
+            InputTemplate: '"[E1] Game server EC2 is now <state> at <time> (UTC). If it was stopped: ops.sh start"'
+  SgRule:
+    Type: AWS::Events::Rule
+    Properties:
+      EventPattern:
+        source: [aws.ec2]
+        detail-type: [AWS API Call via CloudTrail]
+        detail: {eventName: [AuthorizeSecurityGroupIngress, RevokeSecurityGroupIngress, ModifySecurityGroupRules, RevokeSecurityGroupEgress]}
+      Targets:
+        - Id: mail
+          Arn: !Ref Alerts
+          InputTransformer:
+            InputPathsMap: {who: $.detail.userIdentity.arn, what: $.detail.eventName, time: $.detail.eventTime, ip: $.detail.sourceIPAddress}
+            InputTemplate: '"[E3] <what> by <who> from <ip> at <time> (UTC). Run: ops.sh fix-sg"'
+  Budget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: !Sub "${AWS::StackName}-monthly"
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: {Amount: !Ref MonthlyBudgetUsd, Unit: USD}
+      NotificationsWithSubscribers:
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 50}
+          Subscribers: [{SubscriptionType: EMAIL, Address: !Ref AlertEmail}]
+        - Notification: {NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100}
+          Subscribers: [{SubscriptionType: EMAIL, Address: !Ref AlertEmail}]
+  Dashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Ref AWS::StackName
+      DashboardBody: !Sub |
+        {
+         "start": "-PT1H",
+         "widgets": [
+          {
+           "type": "alarm",
+           "x": 0,
+           "y": 0,
+           "width": 24,
+           "height": 3,
+           "properties": {
+            "title": "\u76ee\u524d\u8b66\u5831\uff08\u7da0\u8272\uff1d\u6b63\u5e38\uff09",
+            "alarms": [
+             "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${AWS::StackName}-E1-server-down",
+             "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${AWS::StackName}-E2-memory-high",
+             "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${AWS::StackName}-E3-firewall-changed"
+            ]
+           }
+          },
+          {
+           "type": "metric",
+           "x": 0,
+           "y": 3,
+           "width": 6,
+           "height": 6,
+           "properties": {
+            "title": "\u73fe\u5728\u5e7e\u500b\u4eba\u5728\u7dda",
+            "region": "${AWS::Region}",
+            "view": "singleValue",
+            "stat": "Maximum",
+            "period": 60,
+            "metrics": [
+             [
+              "Luanti",
+              "PlayersOnline",
+              "Stack",
+              "${AWS::StackName}",
+              {
+               "label": "\u5728\u7dda\u4eba\u6578"
+              }
+             ]
+            ]
+           }
+          },
+          {
+           "type": "metric",
+           "x": 6,
+           "y": 3,
+           "width": 18,
+           "height": 6,
+           "properties": {
+            "title": "\u5728\u7dda\u4eba\u6578\u8da8\u52e2",
+            "region": "${AWS::Region}",
+            "view": "timeSeries",
+            "stat": "Maximum",
+            "period": 60,
+            "metrics": [
+             [
+              "Luanti",
+              "PlayersOnline",
+              "Stack",
+              "${AWS::StackName}",
+              {
+               "label": "\u5728\u7dda\u4eba\u6578"
+              }
+             ]
+            ],
+            "yAxis": {
+             "left": {
+              "min": 0
+             }
+            }
+           }
+          },
+          {
+           "type": "metric",
+           "x": 0,
+           "y": 9,
+           "width": 8,
+           "height": 6,
+           "properties": {
+            "title": "CPU \u4f7f\u7528\u7387 %",
+            "region": "${AWS::Region}",
+            "view": "timeSeries",
+            "stat": "Average",
+            "period": 60,
+            "metrics": [
+             [
+              "AWS/EC2",
+              "CPUUtilization",
+              "InstanceId",
+              "${GameServer}",
+              {
+               "label": "CPU",
+               "period": 300
+              }
+             ]
+            ],
+            "yAxis": {
+             "left": {
+              "min": 0,
+              "max": 100
+             }
+            }
+           }
+          },
+          {
+           "type": "metric",
+           "x": 8,
+           "y": 9,
+           "width": 8,
+           "height": 6,
+           "properties": {
+            "title": "\u8a18\u61b6\u9ad4\u4f7f\u7528\u7387 %",
+            "region": "${AWS::Region}",
+            "view": "timeSeries",
+            "stat": "Maximum",
+            "period": 60,
+            "metrics": [
+             [
+              "CWAgent",
+              "mem_used_percent",
+              "InstanceId",
+              "${GameServer}",
+              {
+               "label": "\u8a18\u61b6\u9ad4"
+              }
+             ]
+            ],
+            "yAxis": {
+             "left": {
+              "min": 0,
+              "max": 100
+             }
+            },
+            "annotations": {
+             "horizontal": [
+              {
+               "label": "\u8b66\u5831\u7dda",
+               "value": ${MemoryAlarmPercent}
+              }
+             ]
+            }
+           }
+          },
+          {
+           "type": "metric",
+           "x": 16,
+           "y": 9,
+           "width": 8,
+           "height": 6,
+           "properties": {
+            "title": "\u786c\u789f\u4f7f\u7528\u7387 %",
+            "region": "${AWS::Region}",
+            "view": "timeSeries",
+            "stat": "Maximum",
+            "period": 60,
+            "metrics": [
+             [
+              "CWAgent",
+              "disk_used_percent",
+              "InstanceId",
+              "${GameServer}",
+              {
+               "label": "\u786c\u789f"
+              }
+             ]
+            ],
+            "yAxis": {
+             "left": {
+              "min": 0,
+              "max": 100
+             }
+            }
+           }
+          },
+          {
+           "type": "metric",
+           "x": 0,
+           "y": 15,
+           "width": 12,
+           "height": 6,
+           "properties": {
+            "title": "\u73a9\u5bb6\u52a0\u5165\u6b21\u6578\uff08\u6bcf 5 \u5206\u9418\uff09",
+            "region": "${AWS::Region}",
+            "view": "timeSeries",
+            "stat": "Sum",
+            "period": 60,
+            "metrics": [
+             [
+              "Luanti",
+              "PlayerJoins-${AWS::StackName}",
+              {
+               "label": "\u52a0\u5165\u6b21\u6578",
+               "period": 300
+              }
+             ]
+            ],
+            "yAxis": {
+             "left": {
+              "min": 0
+             }
+            }
+           }
+          },
+          {
+           "type": "metric",
+           "x": 12,
+           "y": 15,
+           "width": 12,
+           "height": 6,
+           "properties": {
+            "title": "\u4f3a\u670d\u5668\u5fc3\u8df3\uff081\uff1d\u6d3b\u8457\uff09",
+            "region": "${AWS::Region}",
+            "view": "timeSeries",
+            "stat": "Minimum",
+            "period": 60,
+            "metrics": [
+             [
+              "Luanti",
+              "ServerUp",
+              "Stack",
+              "${AWS::StackName}",
+              {
+               "label": "\u5fc3\u8df3"
+              }
+             ]
+            ],
+            "yAxis": {
+             "left": {
+              "min": 0,
+              "max": 1
+             }
+            }
+           }
+          }
+         ]
+        }
+Outputs:
+  ServerAddress: {Description: "Address for the Luanti client, port 30000", Value: !Ref Eip}
+  InstanceId: {Value: !Ref GameServer}
+  SecurityGroupId: {Value: !Ref GameSg}
+  NaclId: {Value: !Ref Nacl}
+  BackupBucketName: {Value: !Ref BackupBucket}
+  MediaBucketName: {Value: !Ref MediaBucket}
+  TrailBucketName: {Value: !Ref TrailBucket}
+  AlertTopic: {Value: !Ref Alerts}
+  TrailArn: {Value: !GetAtt Trail.Arn}
+  DashboardUrl: {Value: !Sub "https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards/dashboard/${AWS::StackName}"}

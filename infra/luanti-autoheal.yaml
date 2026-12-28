@@ -1,0 +1,292 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Luanti 維運賽 - 自動修復 + AWS Config + 自動開 GitHub Issue (疊在 luanti-stack 上)
+Parameters:
+  InstanceId: {Type: AWS::EC2::Instance::Id, Description: "遊戲主機 ID（主 stack 的 Outputs InstanceId）"}
+  SecurityGroupId: {Type: AWS::EC2::SecurityGroup::Id, Description: "遊戲安全群組 ID（Outputs SecurityGroupId）"}
+  BackupBucket: {Type: String, Description: "備份桶名（Outputs BackupBucketName）"}
+  AlertTopicArn: {Type: String, Description: "主 stack 的告警 SNS ARN（Outputs AlertTopic）；S3 刪除與告警經此轉給 Lambda"}
+  GitHubRepo: {Type: String, Default: "s1aytrue77/luanti-team", Description: "owner/repo，自動開 Issue 的目標"}
+  GamePort: {Type: Number, Default: 30000}
+  TagKey: {Type: String, Default: Project}
+  TagValue: {Type: String, Default: luanti-warmup}
+Resources:
+  # ---------- GitHub token（部署後把值換成 PAT） ----------
+  GitHubToken:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub "${AWS::StackName}-github-token"
+      Description: "細粒度 GitHub PAT（對 GitHubRepo 有 Issues: write）。部署後填入，格式 {\"token\":\"ghp_...\"}"
+      SecretString: '{"token":"REPLACE_ME"}'
+      Tags: [{Key: !Ref TagKey, Value: !Ref TagValue}]
+  # ---------- AWS Config：記錄 SG 與 EC2 的組態 ----------
+  ConfigBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+      LifecycleConfiguration: {Rules: [{Id: expire, Status: Enabled, ExpirationInDays: 30}]}
+      Tags: [{Key: !Ref TagKey, Value: !Ref TagValue}]
+  ConfigBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ConfigBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Sid: AclCheck, Effect: Allow, Principal: {Service: config.amazonaws.com}, Action: s3:GetBucketAcl, Resource: !GetAtt ConfigBucket.Arn}
+          - {Sid: Exists, Effect: Allow, Principal: {Service: config.amazonaws.com}, Action: s3:ListBucket, Resource: !GetAtt ConfigBucket.Arn}
+          - Sid: Write
+            Effect: Allow
+            Principal: {Service: config.amazonaws.com}
+            Action: s3:PutObject
+            Resource: !Sub "${ConfigBucket.Arn}/AWSLogs/${AWS::AccountId}/Config/*"
+            Condition: {StringEquals: {"s3:x-amz-acl": bucket-owner-full-control}}
+  ConfigRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Statement: [{Effect: Allow, Principal: {Service: config.amazonaws.com}, Action: sts:AssumeRole}]
+      ManagedPolicyArns: ["arn:aws:iam::aws:policy/service-role/AWS_ConfigRole"]
+      Policies:
+        - PolicyName: config-s3
+          PolicyDocument:
+            Statement:
+              - {Effect: Allow, Action: s3:PutObject, Resource: !Sub "${ConfigBucket.Arn}/AWSLogs/${AWS::AccountId}/*", Condition: {StringEquals: {"s3:x-amz-acl": bucket-owner-full-control}}}
+              - {Effect: Allow, Action: s3:GetBucketAcl, Resource: !GetAtt ConfigBucket.Arn}
+  ConfigRecorder:
+    Type: AWS::Config::ConfigurationRecorder
+    Properties:
+      RoleARN: !GetAtt ConfigRole.Arn
+      RecordingGroup:
+        AllSupported: false
+        ResourceTypes: ["AWS::EC2::SecurityGroup", "AWS::EC2::Instance"]
+  ConfigDelivery:
+    Type: AWS::Config::DeliveryChannel
+    DependsOn: ConfigBucketPolicy
+    Properties:
+      S3BucketName: !Ref ConfigBucket
+  # ---------- 自訂 Config 規則：SG 必須有 UDP 遊戲埠 ----------
+  EvaluatorRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Statement: [{Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: sts:AssumeRole}]
+      ManagedPolicyArns: ["arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"]
+      Policies:
+        - PolicyName: put-eval
+          PolicyDocument:
+            Statement: [{Effect: Allow, Action: config:PutEvaluations, Resource: "*"}]
+  EvaluatorFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.12
+      Handler: index.handler
+      Timeout: 30
+      Role: !GetAtt EvaluatorRole.Arn
+      Tags: [{Key: !Ref TagKey, Value: !Ref TagValue}]
+      Code:
+        ZipFile: |
+          import boto3, json
+          def handler(event, ctx):
+              cfg = boto3.client('config')
+              invoking = json.loads(event['invokingEvent'])
+              ci = invoking.get('configurationItem') or {}
+              params = json.loads(event.get('ruleParameters') or '{}')
+              port = int(params.get('port', 30000))
+              token = event['resultToken']
+              rtype = ci.get('resourceType'); rid = ci.get('resourceId')
+              status = ci.get('configurationItemStatus')
+              if rtype != 'AWS::EC2::SecurityGroup':
+                  return
+              if status in ('ResourceDeleted',):
+                  compliance = 'NON_COMPLIANT'
+              else:
+                  perms = (ci.get('configuration') or {}).get('ipPermissions', [])
+                  ok = False
+                  for p in perms:
+                      if p.get('ipProtocol') == 'udp' and p.get('fromPort') == port and p.get('toPort') == port:
+                          for r in p.get('ipv4Ranges', []) + p.get('ipRanges', []):
+                              cidr = r.get('cidrIp') if isinstance(r, dict) else r
+                              if cidr == '0.0.0.0/0':
+                                  ok = True
+                  compliance = 'COMPLIANT' if ok else 'NON_COMPLIANT'
+              cfg.put_evaluations(Evaluations=[{
+                  'ComplianceResourceType': rtype,
+                  'ComplianceResourceId': rid,
+                  'ComplianceType': compliance,
+                  'OrderingTimestamp': ci.get('configurationItemCaptureTime')
+              }], ResultToken=token)
+
+  EvaluatorPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref EvaluatorFunction
+      Action: lambda:InvokeFunction
+      Principal: config.amazonaws.com
+      SourceAccount: !Ref AWS::AccountId
+  GamePortRule:
+    Type: AWS::Config::ConfigRule
+    DependsOn: [ConfigRecorder, EvaluatorPermission]
+    Properties:
+      ConfigRuleName: !Sub "${AWS::StackName}-game-port-open"
+      Description: "遊戲安全群組必須保留 UDP 遊戲埠；被刪即判定 NON_COMPLIANT"
+      InputParameters: {port: !Ref GamePort}
+      Scope: {ComplianceResourceTypes: ["AWS::EC2::SecurityGroup"]}
+      Source:
+        Owner: CUSTOM_LAMBDA
+        SourceIdentifier: !GetAtt EvaluatorFunction.Arn
+        SourceDetails:
+          - {EventSource: aws.config, MessageType: ConfigurationItemChangeNotification}
+          - {EventSource: aws.config, MessageType: OversizedConfigurationItemChangeNotification}
+  # ---------- Remediation Lambda（修復 + 開 Issue） ----------
+  RemediationRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Statement: [{Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: sts:AssumeRole}]
+      ManagedPolicyArns: ["arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"]
+      Policies:
+        - PolicyName: remediate
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - {Effect: Allow, Action: [ec2:StartInstances, ec2:DescribeInstances], Resource: "*"}
+              - {Effect: Allow, Action: ec2:AuthorizeSecurityGroupIngress, Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/${SecurityGroupId}"}
+              - {Effect: Allow, Action: [s3:ListBucketVersions], Resource: !Sub "arn:${AWS::Partition}:s3:::${BackupBucket}"}
+              - {Effect: Allow, Action: [s3:DeleteObjectVersion, s3:GetObject], Resource: !Sub "arn:${AWS::Partition}:s3:::${BackupBucket}/*"}
+              - {Effect: Allow, Action: ssm:SendCommand, Resource: "*"}
+              - {Effect: Allow, Action: secretsmanager:GetSecretValue, Resource: !Ref GitHubToken}
+  RemediationFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.12
+      Handler: index.handler
+      Timeout: 60
+      Role: !GetAtt RemediationRole.Arn
+      Environment:
+        Variables:
+          INSTANCE_ID: !Ref InstanceId
+          SG_ID: !Ref SecurityGroupId
+          BUCKET: !Ref BackupBucket
+          GAME_PORT: !Ref GamePort
+          GH_REPO: !Ref GitHubRepo
+          TOKEN_SECRET: !Ref GitHubToken
+      Tags: [{Key: !Ref TagKey, Value: !Ref TagValue}]
+      Code:
+        ZipFile: |
+          import boto3, json, os, urllib.request, datetime
+
+          def tpe():
+              return (datetime.datetime.utcnow() + datetime.timedelta(hours=8)).strftime('%Y-%m-%d %H:%M:%S')
+
+          def gh_issue(title, body, labels):
+              repo = os.environ.get('GH_REPO', ''); sec = os.environ.get('TOKEN_SECRET', '')
+              if not repo or not sec:
+                  print('github not configured'); return
+              try:
+                  s = boto3.client('secretsmanager').get_secret_value(SecretId=sec)['SecretString'].strip()
+                  token = json.loads(s).get('token') if s.startswith('{') else s
+                  if not token or token == 'REPLACE_ME':
+                      print('github token not set yet'); return
+                  data = json.dumps({'title': title, 'body': body, 'labels': labels}).encode()
+                  req = urllib.request.Request('https://api.github.com/repos/%s/issues' % repo, data=data,
+                      headers={'Authorization': 'Bearer %s' % token, 'Accept': 'application/vnd.github+json',
+                               'User-Agent': 'luanti-autoheal', 'Content-Type': 'application/json'})
+                  with urllib.request.urlopen(req, timeout=10) as r:
+                      print('issue created:', json.load(r).get('html_url'))
+              except Exception as e:
+                  print('github error:', e)
+
+          def handler(event, ctx):
+              ec2 = boto3.client('ec2'); s3 = boto3.client('s3'); ssm = boto3.client('ssm')
+              I = os.environ['INSTANCE_ID']; SG = os.environ['SG_ID']; B = os.environ['BUCKET']
+              port = int(os.environ.get('GAME_PORT', '30000'))
+
+              # ---- SNS-wrapped (S3 delete or CloudWatch alarm) ----
+              recs = event.get('Records')
+              if recs and recs[0].get('EventSource') == 'aws:sns':
+                  try: m = json.loads(recs[0]['Sns']['Message'])
+                  except Exception: m = {}
+                  if m.get('Records') and m['Records'][0].get('eventSource') == 'aws:s3':
+                      restored = []
+                      r = s3.list_object_versions(Bucket=B, Prefix='world/')
+                      for dm in r.get('DeleteMarkers', []):
+                          if dm.get('IsLatest'):
+                              s3.delete_object(Bucket=B, Key=dm['Key'], VersionId=dm['VersionId'])
+                              restored.append(dm['Key'])
+                      gh_issue('[E4] 備份被刪 — 已自動還原',
+                               '偵測時間：%s\n服務：S3 版本控制\n自動動作：移除 DeleteMarker，救回最新存檔\n還原檔案：%s' % (tpe(), ', '.join(restored) or '（當下無最新刪除標記）'),
+                               ['E4', 'auto-remediated'])
+                      return
+                  if m.get('AlarmName') and m.get('NewStateValue') == 'ALARM':
+                      ssm.send_command(InstanceIds=[I], DocumentName='AWS-RunShellScript',
+                                       Parameters={'commands': ['systemctl restart luanti || docker restart luanti || true']})
+                      gh_issue('[E2] 資源過載（%s）— 已自動重啟' % m.get('AlarmName'),
+                               '偵測時間：%s\n告警：%s\n自動動作：SSM 重啟遊戲容器' % (tpe(), (m.get('NewStateReason') or '')[:300]),
+                               ['E2', 'auto-remediated'])
+                      return
+                  return
+
+              src = event.get('source'); dt = event.get('detail-type'); d = event.get('detail') or {}
+
+              # ---- E1: EC2 stopped ----
+              if src == 'aws.ec2' and dt == 'EC2 Instance State-change Notification' and d.get('state') in ('stopped', 'stopping'):
+                  if d.get('instance-id') == I:
+                      ec2.start_instances(InstanceIds=[I])
+                      gh_issue('[E1] 遊戲主機被停機 — 已自動重啟',
+                               '偵測時間：%s\n狀態：%s\n自動動作：start-instances 重新開機' % (tpe(), d.get('state')),
+                               ['E1', 'auto-remediated'])
+                  return
+
+              # ---- E3: AWS Config says the SG is NON_COMPLIANT (game port rule missing) ----
+              if src == 'aws.config' and dt == 'Config Rules Compliance Change':
+                  if (d.get('newEvaluationResult') or {}).get('complianceType') == 'NON_COMPLIANT' and d.get('resourceId') == SG:
+                      try:
+                          ec2.authorize_security_group_ingress(GroupId=SG, IpPermissions=[{
+                              'IpProtocol': 'udp', 'FromPort': port, 'ToPort': port,
+                              'IpRanges': [{'CidrIp': '0.0.0.0/0', 'Description': 'Luanti game port (auto-restored)'}]}])
+                          act = '已加回 UDP %d 規則' % port
+                      except Exception as e:
+                          act = '規則可能已存在：%s' % e
+                      gh_issue('[E3] 防火牆規則被刪 — 已自動還原',
+                               '偵測時間：%s\n偵測來源：AWS Config 合規規則\n安全群組：%s\n自動動作：%s' % (tpe(), SG, act),
+                               ['E3', 'auto-remediated'])
+                  return
+
+              print('unhandled event:', json.dumps(event)[:400])
+
+  # ---------- 觸發來源 ----------
+  Ec2StopRule:
+    Type: AWS::Events::Rule
+    Properties:
+      EventPattern:
+        source: [aws.ec2]
+        detail-type: [EC2 Instance State-change Notification]
+        detail: {instance-id: [!Ref InstanceId], state: [stopped, stopping]}
+      Targets: [{Id: remediate, Arn: !GetAtt RemediationFunction.Arn}]
+  ConfigComplianceRule:
+    Type: AWS::Events::Rule
+    Properties:
+      EventPattern:
+        source: [aws.config]
+        detail-type: [Config Rules Compliance Change]
+        detail:
+          configRuleName: [!Sub "${AWS::StackName}-game-port-open"]
+          newEvaluationResult: {complianceType: [NON_COMPLIANT]}
+      Targets: [{Id: remediate, Arn: !GetAtt RemediationFunction.Arn}]
+  PermEc2:
+    Type: AWS::Lambda::Permission
+    Properties: {FunctionName: !Ref RemediationFunction, Action: lambda:InvokeFunction, Principal: events.amazonaws.com, SourceArn: !GetAtt Ec2StopRule.Arn}
+  PermConfig:
+    Type: AWS::Lambda::Permission
+    Properties: {FunctionName: !Ref RemediationFunction, Action: lambda:InvokeFunction, Principal: events.amazonaws.com, SourceArn: !GetAtt ConfigComplianceRule.Arn}
+  AlertSubscription:
+    Type: AWS::SNS::Subscription
+    Properties: {TopicArn: !Ref AlertTopicArn, Protocol: lambda, Endpoint: !GetAtt RemediationFunction.Arn}
+  PermSns:
+    Type: AWS::Lambda::Permission
+    Properties: {FunctionName: !Ref RemediationFunction, Action: lambda:InvokeFunction, Principal: sns.amazonaws.com, SourceArn: !Ref AlertTopicArn}
+Outputs:
+  ConfigRuleName: {Value: !Sub "${AWS::StackName}-game-port-open"}
+  RemediationFunction: {Value: !Ref RemediationFunction}
+  GitHubTokenSecret: {Value: !Ref GitHubToken, Description: "部署後在此填入 GitHub token"}
+  ConfigHistoryBucket: {Value: !Ref ConfigBucket}
