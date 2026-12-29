@@ -5,6 +5,14 @@ set -euo pipefail
 REPO="${1:?用法: bash setup-labels.sh owner/repo}"
 mk(){ gh label create "$1" --repo "$REPO" --color "$2" --description "$3" --force; }
 
+# 狀態（看板用，對應 Backlog/Todo/In progress/In review/Done）
+mk "待辦"   ededed "Todo：還沒開始"
+mk "進行中" fbca04 "In progress：有人在做"
+mk "待驗收" 0969da "In review：做完等驗收"
+mk "卡住"   d73a4a "Blocked：在等別人"
+mk "完成"   0e8a16 "Done：已驗收"
+mk "事故"   b60205 "事故紀錄（台灣時間）"
+
 # 招式
 mk "E1 停機"        d73a4a "事故：EC2 被停機"
 mk "E2 灌記憶體"     e99695 "事故：記憶體/CPU 過載"

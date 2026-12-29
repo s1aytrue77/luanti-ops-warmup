@@ -2,7 +2,7 @@
 name: 事故紀錄
 about: 一次攻擊 / 一個事故開一張（自動化會自動開；人工也可補）
 title: "[Ex] 事故簡述"
-labels: ["incident"]
+labels: ["事故"]
 ---
 
 ## 事故類型
