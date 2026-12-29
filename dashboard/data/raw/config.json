@@ -1,0 +1,7 @@
+[
+  {"time":"2026-12-28T13:37:16.025000+00:00","status":"ResourceDiscovered","ingressRules":1,"gamePortRulePresent":true},
+  {"time":"2026-12-28T13:40:03.461000+00:00","status":"OK","ingressRules":0,"gamePortRulePresent":false},
+  {"time":"2026-12-28T13:42:10.921000+00:00","status":"OK","ingressRules":1,"gamePortRulePresent":true},
+  {"time":"2026-12-29T03:11:02.015000+00:00","status":"OK","ingressRules":0,"gamePortRulePresent":false},
+  {"time":"2026-12-29T03:13:17.606000+00:00","status":"OK","ingressRules":1,"gamePortRulePresent":true}
+]

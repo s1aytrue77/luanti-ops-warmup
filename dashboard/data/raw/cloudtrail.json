@@ -1,0 +1,7 @@
+[
+  {"time":"2026-12-28T13:39:18Z","action":"RevokeSecurityGroupIngress","identityType":"AssumedRole","error":null},
+  {"time":"2026-12-28T13:40:25Z","action":"AuthorizeSecurityGroupIngress","identityType":"AssumedRole","matchesRemediationRole":true,"error":null},
+  {"time":"2026-12-29T03:07:53Z","action":"RevokeSecurityGroupIngress","identityType":"AssumedRole","error":"Client.InvalidPermission.NotFound"},
+  {"time":"2026-12-29T03:10:30Z","action":"RevokeSecurityGroupIngress","identityType":"AssumedRole","error":null},
+  {"time":"2026-12-29T03:11:22Z","action":"AuthorizeSecurityGroupIngress","identityType":"AssumedRole","matchesRemediationRole":true,"error":null}
+]
