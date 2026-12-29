@@ -11,9 +11,10 @@
       "time": "2026-12-28T13:37:16.025000+00:00",
       "status": "ResourceDiscovered",
       "ingressRules": 1,
-      "gamePortRulePresent": true
+      "gamePortRulePresent": true,
+      "reviewStatus": "not-rechecked"
     },
-    "verificationStatus": "confirmed"
+    "verificationStatus": "not-rechecked"
   },
   {
     "eventId": "CloudTrail:revoke:2026-12-28T13:39:18Z",
@@ -41,9 +42,10 @@
     "status": "observed",
     "evidence": {
       "start": "2026-12-28 13:39:20",
-      "end": "2026-12-28 13:39:21"
+      "end": "2026-12-28 13:39:21",
+      "reviewStatus": "not-rechecked"
     },
-    "verificationStatus": "confirmed"
+    "verificationStatus": "not-rechecked"
   },
   {
     "eventId": "Lambda Logs:lambda-end:2026-12-28T13:39:21Z",
@@ -55,9 +57,10 @@
     "status": "observed",
     "evidence": {
       "start": "2026-12-28 13:39:20",
-      "end": "2026-12-28 13:39:21"
+      "end": "2026-12-28 13:39:21",
+      "reviewStatus": "not-rechecked"
     },
-    "verificationStatus": "confirmed"
+    "verificationStatus": "not-rechecked"
   },
   {
     "eventId": "AWS Config:configuration:2026-12-28T13:40:03.461000+00:00",
@@ -158,9 +161,12 @@
     "status": "observed",
     "evidence": {
       "start": "2026-12-28 13:40:26",
-      "end": "2026-12-28 13:40:27"
+      "end": "2026-12-28 13:40:27",
+      "error": "AttributeError",
+      "reviewStatus": "review-confirmed",
+      "reviewSource": "https://github.com/s1aytrue77/luanti-ops-warmup/pull/40#issuecomment-8177543019"
     },
-    "verificationStatus": "confirmed"
+    "verificationStatus": "review-confirmed"
   },
   {
     "eventId": "Lambda Logs:lambda-end:2026-12-28T13:40:27Z",
@@ -169,12 +175,15 @@
     "source": "Lambda Logs",
     "eventType": "lambda-end",
     "resourceAlias": "lambda",
-    "status": "observed",
+    "status": "failed",
     "evidence": {
       "start": "2026-12-28 13:40:26",
-      "end": "2026-12-28 13:40:27"
+      "end": "2026-12-28 13:40:27",
+      "error": "AttributeError",
+      "reviewStatus": "review-confirmed",
+      "reviewSource": "https://github.com/s1aytrue77/luanti-ops-warmup/pull/40#issuecomment-8177543019"
     },
-    "verificationStatus": "confirmed"
+    "verificationStatus": "review-confirmed"
   },
   {
     "eventId": "Lambda Logs:lambda-start:2026-12-28T13:41:34Z",
@@ -186,9 +195,12 @@
     "status": "observed",
     "evidence": {
       "start": "2026-12-28 13:41:34",
-      "end": "2026-12-28 13:41:34"
+      "end": "2026-12-28 13:41:34",
+      "error": "AttributeError",
+      "reviewStatus": "review-confirmed",
+      "reviewSource": "https://github.com/s1aytrue77/luanti-ops-warmup/pull/40#issuecomment-8177543019"
     },
-    "verificationStatus": "confirmed"
+    "verificationStatus": "review-confirmed"
   },
   {
     "eventId": "Lambda Logs:lambda-end:2026-12-28T13:41:34Z",
@@ -197,12 +209,15 @@
     "source": "Lambda Logs",
     "eventType": "lambda-end",
     "resourceAlias": "lambda",
-    "status": "observed",
+    "status": "failed",
     "evidence": {
       "start": "2026-12-28 13:41:34",
-      "end": "2026-12-28 13:41:34"
+      "end": "2026-12-28 13:41:34",
+      "error": "AttributeError",
+      "reviewStatus": "review-confirmed",
+      "reviewSource": "https://github.com/s1aytrue77/luanti-ops-warmup/pull/40#issuecomment-8177543019"
     },
-    "verificationStatus": "confirmed"
+    "verificationStatus": "review-confirmed"
   },
   {
     "eventId": "Lambda Logs:lambda-start:2026-12-28T13:41:57Z",
@@ -258,9 +273,12 @@
     "status": "observed",
     "evidence": {
       "start": "2026-12-28 13:42:14",
-      "end": "2026-12-28 13:42:14"
+      "end": "2026-12-28 13:42:14",
+      "error": "AttributeError",
+      "reviewStatus": "review-confirmed",
+      "reviewSource": "https://github.com/s1aytrue77/luanti-ops-warmup/pull/40#issuecomment-8177543019"
     },
-    "verificationStatus": "confirmed"
+    "verificationStatus": "review-confirmed"
   },
   {
     "eventId": "Lambda Logs:lambda-end:2026-12-28T13:42:14Z",
@@ -269,12 +287,35 @@
     "source": "Lambda Logs",
     "eventType": "lambda-end",
     "resourceAlias": "lambda",
-    "status": "observed",
+    "status": "failed",
     "evidence": {
       "start": "2026-12-28 13:42:14",
-      "end": "2026-12-28 13:42:14"
+      "end": "2026-12-28 13:42:14",
+      "error": "AttributeError",
+      "reviewStatus": "review-confirmed",
+      "reviewSource": "https://github.com/s1aytrue77/luanti-ops-warmup/pull/40#issuecomment-8177543019"
     },
-    "verificationStatus": "confirmed"
+    "verificationStatus": "review-confirmed"
+  },
+  {
+    "eventId": "Team verification:player-connected:2026-12-28T21:53+08:00",
+    "incidentId": "E3-1",
+    "timestamp": "2026-12-28T21:53+08:00",
+    "source": "Team verification",
+    "eventType": "player-connected",
+    "resourceAlias": "players",
+    "status": "connected",
+    "evidence": {
+      "time": "2026-12-28T21:53+08:00",
+      "timePrecision": "minute",
+      "result": "connected",
+      "serverLog": "joins game",
+      "flowLogs": "ACCEPT",
+      "sourceMatches": true,
+      "source": "https://github.com/s1aytrue77/luanti-ops-warmup/issues/4#issuecomment-8152570486",
+      "reviewSource": "https://github.com/s1aytrue77/luanti-ops-warmup/pull/40#issuecomment-8177958165"
+    },
+    "verificationStatus": "review-confirmed"
   },
   {
     "eventId": "CloudTrail:revoke:2026-12-29T03:07:53Z",
@@ -291,6 +332,78 @@
       "error": "Client.InvalidPermission.NotFound"
     },
     "verificationStatus": "confirmed"
+  },
+  {
+    "eventId": "Lambda Logs:lambda-start:2026-12-29T03:07:55Z",
+    "incidentId": "E3-2",
+    "timestamp": "2026-12-29T03:07:55Z",
+    "source": "Lambda Logs",
+    "eventType": "lambda-start",
+    "resourceAlias": "lambda",
+    "status": "observed",
+    "evidence": {
+      "start": "2026-12-29 03:07:55",
+      "end": "2026-12-29 03:07:59",
+      "reportedStartTaipei": "2026-12-29 11:07:55",
+      "reportedEndTaipei": "2026-12-29 11:07:59",
+      "reviewStatus": "review-confirmed",
+      "reviewSource": "https://github.com/s1aytrue77/luanti-ops-warmup/pull/40#issuecomment-8177543019"
+    },
+    "verificationStatus": "review-confirmed"
+  },
+  {
+    "eventId": "Lambda Logs:lambda-end:2026-12-29T03:07:59Z",
+    "incidentId": "E3-2",
+    "timestamp": "2026-12-29T03:07:59Z",
+    "source": "Lambda Logs",
+    "eventType": "lambda-end",
+    "resourceAlias": "lambda",
+    "status": "observed",
+    "evidence": {
+      "start": "2026-12-29 03:07:55",
+      "end": "2026-12-29 03:07:59",
+      "reportedStartTaipei": "2026-12-29 11:07:55",
+      "reportedEndTaipei": "2026-12-29 11:07:59",
+      "reviewStatus": "review-confirmed",
+      "reviewSource": "https://github.com/s1aytrue77/luanti-ops-warmup/pull/40#issuecomment-8177543019"
+    },
+    "verificationStatus": "review-confirmed"
+  },
+  {
+    "eventId": "Lambda Logs:lambda-start:2026-12-29T03:09:01Z",
+    "incidentId": "E3-2",
+    "timestamp": "2026-12-29T03:09:01Z",
+    "source": "Lambda Logs",
+    "eventType": "lambda-start",
+    "resourceAlias": "lambda",
+    "status": "observed",
+    "evidence": {
+      "start": "2026-12-29 03:09:01",
+      "end": "2026-12-29 03:09:01",
+      "reportedStartTaipei": "2026-12-29 11:09:01",
+      "reportedEndTaipei": "2026-12-29 11:09:01",
+      "reviewStatus": "review-confirmed",
+      "reviewSource": "https://github.com/s1aytrue77/luanti-ops-warmup/pull/40#issuecomment-8177543019"
+    },
+    "verificationStatus": "review-confirmed"
+  },
+  {
+    "eventId": "Lambda Logs:lambda-end:2026-12-29T03:09:01Z",
+    "incidentId": "E3-2",
+    "timestamp": "2026-12-29T03:09:01Z",
+    "source": "Lambda Logs",
+    "eventType": "lambda-end",
+    "resourceAlias": "lambda",
+    "status": "observed",
+    "evidence": {
+      "start": "2026-12-29 03:09:01",
+      "end": "2026-12-29 03:09:01",
+      "reportedStartTaipei": "2026-12-29 11:09:01",
+      "reportedEndTaipei": "2026-12-29 11:09:01",
+      "reviewStatus": "review-confirmed",
+      "reviewSource": "https://github.com/s1aytrue77/luanti-ops-warmup/pull/40#issuecomment-8177543019"
+    },
+    "verificationStatus": "review-confirmed"
   },
   {
     "eventId": "CloudTrail:revoke:2026-12-29T03:10:30Z",

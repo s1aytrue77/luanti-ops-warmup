@@ -32,6 +32,7 @@ h3 { margin-bottom: .75rem; }
 .evidence .pill { margin: .85rem 0 .45rem; }
 .present { color: #73ebb5; }.missing { color: #ff8798; }.failed { color: #ffb573; }
 .config { color: #cabcff; }.lambda { color: #88c4ff; }.unknown { color: #b1bfd3; }
+a { color: #88c4ff; }
 .note { font-size: .86rem; line-height: 1.5; margin-block: 8px; }
 dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .55rem .75rem; font-size: .84rem; margin: .7rem 0; }
 dt { color: #b1bfd3; }

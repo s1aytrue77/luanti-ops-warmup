@@ -41,4 +41,5 @@ npm run preview
 - CloudTrail 比較成功刪除與成功新增。失敗的 Revoke 仍出現在第二次回放。
 - Config 比較規則缺失與恢復快照。Config Item 的 OK 和規則合規評估有各自的意義。
 - 兩筆 Lambda 執行時間包含使用修復角色的成功新增操作。完整事件內容與 Request ID 關聯待驗證。
-- 實際玩家斷線與恢復時間待驗證。GitHub E3 標題及日期查詢只找到準備任務 #4，尚未找到兩次回放的對應通報。
+- [R6 審查](https://github.com/s1aytrue77/luanti-ops-warmup/pull/40#issuecomment-8177543019) 確認兩次日誌均有 `github token not set yet`，當時未開 Issue；token 於 12/29 14:01（台灣時間）才設定。另補兩筆 12/29 Lambda 執行及三筆 12/28 AttributeError，失敗標在 END，不視為新的 E3 事故。原有時間不改；新增 Lambda 以 R6 提供的台灣時間換算 UTC，原報告時間與來源保留。初始 Config 快照及 21:39:20 Lambda 尚未由 R6 逐筆複核。
+- [R3 連線紀錄](https://github.com/s1aytrue77/luanti-ops-warmup/issues/4#issuecomment-8152570486) 及 [PR 審查](https://github.com/s1aytrue77/luanti-ops-warmup/pull/40#issuecomment-8177958165)：第一次事故後 12/28 21:53 成功進入遊戲，伺服器與 Flow Logs 一致。此為組員查核回報，僅分鐘精度；非逐筆 AWS 原始日誌。實際中斷秒數及第二次連線仍待驗證。其他四個不合規安全群組與遊戲無關（R3 根據 R2 紀錄判斷，未逐筆核對），不納入 E3 回放。

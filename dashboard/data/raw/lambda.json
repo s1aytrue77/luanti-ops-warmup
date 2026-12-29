@@ -1,11 +1,13 @@
 [
-  {"start":"2026-12-28 13:39:20","end":"2026-12-28 13:39:21"},
+  {"start":"2026-12-28 13:39:20","end":"2026-12-28 13:39:21","reviewStatus":"not-rechecked"},
   {"start":"2026-12-28 13:40:14","end":"2026-12-28 13:40:14"},
   {"start":"2026-12-28 13:40:24","end":"2026-12-28 13:40:25"},
-  {"start":"2026-12-28 13:40:26","end":"2026-12-28 13:40:27"},
-  {"start":"2026-12-28 13:41:34","end":"2026-12-28 13:41:34"},
+  {"start":"2026-12-28 13:40:26","end":"2026-12-28 13:40:27","error":"AttributeError","reviewStatus":"review-confirmed","reviewSource":"https://github.com/s1aytrue77/luanti-ops-warmup/pull/40#issuecomment-8177543019"},
+  {"start":"2026-12-28 13:41:34","end":"2026-12-28 13:41:34","error":"AttributeError","reviewStatus":"review-confirmed","reviewSource":"https://github.com/s1aytrue77/luanti-ops-warmup/pull/40#issuecomment-8177543019"},
   {"start":"2026-12-28 13:41:57","end":"2026-12-28 13:41:59"},
-  {"start":"2026-12-28 13:42:14","end":"2026-12-28 13:42:14"},
+  {"start":"2026-12-28 13:42:14","end":"2026-12-28 13:42:14","error":"AttributeError","reviewStatus":"review-confirmed","reviewSource":"https://github.com/s1aytrue77/luanti-ops-warmup/pull/40#issuecomment-8177543019"},
+  {"start":"2026-12-29 03:07:55","end":"2026-12-29 03:07:59","reportedStartTaipei":"2026-12-29 11:07:55","reportedEndTaipei":"2026-12-29 11:07:59","reviewStatus":"review-confirmed","reviewSource":"https://github.com/s1aytrue77/luanti-ops-warmup/pull/40#issuecomment-8177543019"},
+  {"start":"2026-12-29 03:09:01","end":"2026-12-29 03:09:01","reportedStartTaipei":"2026-12-29 11:09:01","reportedEndTaipei":"2026-12-29 11:09:01","reviewStatus":"review-confirmed","reviewSource":"https://github.com/s1aytrue77/luanti-ops-warmup/pull/40#issuecomment-8177543019"},
   {"start":"2026-12-29 03:10:33","end":"2026-12-29 03:10:34"},
   {"start":"2026-12-29 03:11:21","end":"2026-12-29 03:11:22"},
   {"start":"2026-12-29 03:11:23","end":"2026-12-29 03:11:24"}

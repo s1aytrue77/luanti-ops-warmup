@@ -9,7 +9,7 @@ export type Zone = 'UTC' | 'Asia/Taipei';
 export function formatTime(timestamp: string, timeZone: Zone) {
   const formatted = new Intl.DateTimeFormat('sv-SE', {
     timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+    hour: '2-digit', minute: '2-digit', ...(/T\d{2}:\d{2}(?:Z|[+-])/.test(timestamp) ? {} : { second: '2-digit' as const }), hourCycle: 'h23',
   }).format(Date.parse(timestamp));
   return formatted + (timestamp.match(/\.\d+/)?.[0] ?? '');
 }
@@ -38,7 +38,8 @@ export function eventLabel(event: ReplayEvent) {
     case 'revoke': return event.status === 'failed' ? '移除規則失敗' : '移除規則 API 成功';
     case 'authorize': return '新增規則 API 成功';
     case 'lambda-start': return 'Lambda START';
-    case 'lambda-end': return 'Lambda END';
+    case 'lambda-end': return event.status === 'failed' ? 'Lambda END · 執行失敗' : 'Lambda END';
+    case 'player-connected': return '玩家連線成功（R3 驗證）';
     default: return event.eventType;
   }
 }

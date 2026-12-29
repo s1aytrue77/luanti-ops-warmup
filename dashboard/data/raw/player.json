@@ -1,0 +1,12 @@
+[
+  {
+    "time": "2026-12-28T21:53+08:00",
+    "timePrecision": "minute",
+    "result": "connected",
+    "serverLog": "joins game",
+    "flowLogs": "ACCEPT",
+    "sourceMatches": true,
+    "source": "https://github.com/s1aytrue77/luanti-ops-warmup/issues/4#issuecomment-8152570486",
+    "reviewSource": "https://github.com/s1aytrue77/luanti-ops-warmup/pull/40#issuecomment-8177958165"
+  }
+]

@@ -30,10 +30,10 @@ export function Architecture({ rule, event }: { rule: string; event: ReplayEvent
     query.addEventListener('change', update);
     return () => query.removeEventListener('change', update);
   }, []);
-  const active = event.source === 'AWS Config' ? 'config' : event.source === 'CloudTrail' ? 'cloudtrail' : 'lambda';
+  const active = event.source === 'AWS Config' ? 'config' : event.source === 'CloudTrail' ? 'cloudtrail' : event.resourceAlias === 'players' ? 'players' : 'lambda';
   const nodes: Node[] = layout.map(([id, label, evidence, x, y], index) => ({
     id, position: compact ? { x: (index % 2) * 185, y: Math.floor(index / 2) * 85 } : { x, y },
-    data: { label: <><strong>{label}</strong><small>{evidence ? '本次有證據' : id === 'github' ? '通報未驗證' : '架構示意'}</small></> },
+    data: { label: <><strong>{label}</strong><small>{evidence ? '本次有證據' : id === 'github' ? '本次未開 Issue' : id === 'players' && event.incidentId === 'E3-1' ? '事故後連線已驗證' : '架構示意'}</small></> },
     className: `infra-node ${evidence ? 'sourced' : ''} ${id === active ? 'active' : ''} ${id === 'sg' ? rule : ''}`,
   }));
   return <div className="flow" aria-label="AWS 架構圖">

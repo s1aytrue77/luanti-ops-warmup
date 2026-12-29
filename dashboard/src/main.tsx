@@ -55,7 +55,7 @@ function App() {
       <section className="panel">
         <div className="section-head"><h2>AWS 架構</h2><span className={`pill ${rule}`}>{ruleLabels[rule]}</span></div>
         <Architecture rule={rule} event={event} />
-        <p className="note">虛線表示架構關係。安全群組徽章依最近的 Config 快照，玩家連線待驗證。</p>
+        <p className="note">虛線表示架構關係。安全群組徽章依最近的 Config 快照。{incident.player}。</p>
       </section>
       <section className="panel evidence">
         <h2>事件證據</h2>
@@ -67,11 +67,15 @@ function App() {
             <dt>真實事件時間</dt><dd><time dateTime={event.timestamp}>{formatTime(event.timestamp, zone)}</time></dd>
             <dt>組態項目狀態</dt><dd>{evidence.status ?? '—'}</dd>
             <dt>API 操作結果</dt><dd>{event.source === 'CloudTrail' ? evidence.error ?? '成功' : '—'}</dd>
+            {event.source === 'Lambda Logs' && <><dt>Lambda 執行結果</dt><dd>{event.eventType === 'lambda-start' ? '開始執行' : evidence.error ?? 'END 紀錄（不代表成功）'}</dd></>}
+            {event.eventType === 'player-connected' && <><dt>連線證據</dt><dd>伺服器 joins game、Flow Logs ACCEPT；分鐘精度</dd></>}
             <dt>修復角色比對</dt><dd>{evidence.matchesRemediationRole === true ? '符合' : '未提供'}</dd>
-            <dt>驗證狀態</dt><dd>{event.verificationStatus === 'time-match-only' ? '時間吻合 · Request ID 間的關聯待驗證' : '已確認此筆紀錄'}</dd>
-            <dt>GitHub 通報</dt><dd className="unknown">{incident.github}</dd>
+            <dt>驗證狀態</dt><dd>{event.verificationStatus === 'time-match-only' ? '時間吻合 · Request ID 間的關聯待驗證' : event.verificationStatus === 'not-rechecked' ? '原始紀錄 · R6 尚未逐筆複核' : event.verificationStatus === 'review-confirmed' ? '組員查核回報' : '已確認此筆紀錄'}</dd>
+            <dt>GitHub 通報</dt><dd className="unknown">{incident.github} <a href={incident.githubLog.source}>R6 證據</a></dd>
+            <dt>通報日誌（台灣時間）</dt><dd>{incident.githubLog.timeTaipei} · {incident.githubLog.message}</dd>
           </dl>
           {event.source === 'AWS Config' && <p className="note">Config Item 狀態與規則合規評估分開記錄。</p>}
+          {evidence.reviewSource && <p className="note"><a href={evidence.reviewSource}>組員審查來源</a></p>}
           <details><summary>去識別化 JSON</summary><pre>{JSON.stringify(evidence, null, 2)}</pre></details>
         </motion.div>
       </section>

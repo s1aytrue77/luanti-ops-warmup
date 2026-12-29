@@ -24,6 +24,10 @@ test('desktop playback, evidence, time zone and screenshots', async ({ page }) =
   await page.mouse.move(track.x + track.width - 8, track.y + track.height / 2, { steps: 8 });
   await page.mouse.up();
   await expect(page.getByRole('button', { name: '下一步' })).toBeDisabled();
+  await expect(page.getByRole('heading', { name: '玩家連線成功（R3 驗證）' })).toBeVisible();
+  await expect(page.getByText('2026-12-28 13:53', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: /13:40:27.*Lambda END · 執行失敗/ }).click();
+  await expect(page.getByText('AttributeError', { exact: true })).toBeVisible();
   await slider.focus();
   await slider.press('End');
   await expect(page.getByRole('button', { name: '下一步' })).toBeDisabled();
@@ -41,7 +45,7 @@ test('mobile incident switch, failed API and no horizontal page overflow', async
   await page.getByLabel('事故', { exact: true }).selectOption('E3-2');
   await expect(page.getByRole('heading', { name: '移除規則失敗' })).toBeVisible();
   await expect(page.getByText('Client.InvalidPermission.NotFound', { exact: true })).toBeVisible();
-  await expect(page.getByText('未驗證／未找到對應 Issue')).toBeVisible();
+  await expect(page.getByText('未開 Issue：當時 token 尚未設定')).toBeVisible();
   await expect(page.getByText('59.5 秒')).toBeVisible();
   expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(390);
   await page.screenshot({ path: 'screenshots/mobile.png', fullPage: true, animations: 'disabled' });

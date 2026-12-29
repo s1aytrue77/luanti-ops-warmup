@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 
 const read = async (name) => JSON.parse(await readFile(new URL(`../data/raw/${name}.json`, import.meta.url)));
-const [config, trail, lambda, incidents] = await Promise.all(['config', 'cloudtrail', 'lambda', 'incidents'].map(read));
+const [config, trail, lambda, incidents, player] = await Promise.all(['config', 'cloudtrail', 'lambda', 'incidents', 'player'].map(read));
 const utc = (value) => value.replace(' ', 'T') + 'Z';
 const events = [];
 
@@ -15,7 +15,7 @@ function add(source, timestamp, eventType, resourceAlias, status, evidence, veri
 }
 
 for (const item of config) {
-  add('AWS Config', item.time, 'configuration', 'sg', item.gamePortRulePresent ? 'present' : 'missing', item);
+  add('AWS Config', item.time, 'configuration', 'sg', item.gamePortRulePresent ? 'present' : 'missing', item, item.reviewStatus ?? 'confirmed');
 }
 for (const item of trail) {
   const revoke = item.action === 'RevokeSecurityGroupIngress';
@@ -27,9 +27,12 @@ for (const item of lambda) {
   const matched = trail.some((entry) => entry.matchesRemediationRole && entry.error === null &&
     Date.parse(entry.time) >= Date.parse(start) && Date.parse(entry.time) <= Date.parse(end));
   const status = matched ? 'time-match' : 'observed';
-  const verification = matched ? 'time-match-only' : 'confirmed';
+  const verification = matched ? 'time-match-only' : item.reviewStatus ?? 'confirmed';
   add('Lambda Logs', start, 'lambda-start', 'lambda', status, item, verification);
-  add('Lambda Logs', end, 'lambda-end', 'lambda', status, item, verification);
+  add('Lambda Logs', end, 'lambda-end', 'lambda', item.error ? 'failed' : status, item, verification);
+}
+for (const item of player) {
+  add('Team verification', item.time, 'player-connected', 'players', item.result, item, 'review-confirmed');
 }
 
 events.sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
