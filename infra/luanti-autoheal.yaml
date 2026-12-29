@@ -214,7 +214,7 @@ Resources:
                       if i['title'] == title and (now - made).total_seconds() < 300:
                           gh_api(token, '/%d/comments' % i['number'], {'body': '又觸發一次\n\n' + body})
                           print('commented on issue', i['number']); return
-                  print('issue created:', gh_api(token, '', {'title': title, 'body': body, 'labels': labels + ['incident']}).get('html_url'))
+                  print('issue created:', gh_api(token, '', {'title': title, 'body': body, 'labels': labels + ['事故']}).get('html_url'))
               except Exception as e:
                   print('github error:', e)
 
