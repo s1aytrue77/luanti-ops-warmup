@@ -218,6 +218,108 @@ Resources:
               except Exception as e:
                   print('github error:', e)
 
+          E4_KEY = 'world/world.tar.gz'
+          E4_TZ = datetime.timezone(datetime.timedelta(hours=8))
+
+          def e4_timeline(event_time, detected, restored):
+              occurred = None
+              if isinstance(event_time, str):
+                  try:
+                      parsed = datetime.datetime.fromisoformat(event_time)
+                      if parsed.tzinfo is not None:
+                          occurred = parsed.astimezone(E4_TZ)
+                  except (ValueError, OverflowError):
+                      pass
+              def stamp(value):
+                  return value.isoformat(sep=' ', timespec='milliseconds')
+              duration = '無法計算'
+              if occurred is not None and restored >= occurred:
+                  duration = f'{(restored - occurred).total_seconds():.3f} 秒'
+              return (f'事故發生時間：{stamp(occurred) if occurred else "未知"}\n'
+                      f'偵測時間：{stamp(detected)}\n復原完成時間：{stamp(restored)}\n'
+                      f'復原耗時（發生至完成）：{duration}')
+
+          def e4_predecessor(s3, bucket, marker, ctx):
+              # One entry per page preserves S3's order across the two SDK arrays.
+              pages = s3.get_paginator('list_object_versions').paginate(
+                  Bucket=bucket, Prefix=E4_KEY, PaginationConfig={'PageSize': 1})
+              first = True
+              for page in pages:
+                  if ctx.get_remaining_time_in_millis() < 12000:
+                      raise RuntimeError('E4 lookup deadline')
+                  data = page.get('Versions', [])
+                  markers = page.get('DeleteMarkers', [])
+                  if len(data) + len(markers) != 1:
+                      return None
+                  entry = (data or markers)[0]
+                  if entry.get('Key') != E4_KEY:
+                      return None
+                  if first:
+                      if not (markers and entry.get('IsLatest') is True and
+                              entry.get('VersionId') == marker and page.get('IsTruncated') and
+                              page.get('NextKeyMarker') == E4_KEY and page.get('NextVersionIdMarker')):
+                          return None
+                      first = False
+                  elif data and entry.get('IsLatest') is False and entry.get('Size', 0) > 0:
+                      return entry.get('VersionId')
+                  else:
+                      return None
+              return None
+
+          def e4_record(s3, bucket, record, ctx):
+              from urllib.parse import unquote_plus
+              if record.get('eventSource') != 'aws:s3' or record.get('eventName') != 'ObjectRemoved:DeleteMarkerCreated':
+                  return
+              target = record.get('s3') or {}
+              obj = target.get('object') or {}
+              if (target.get('bucket') or {}).get('name') != bucket or unquote_plus(obj.get('key', '')) != E4_KEY:
+                  return
+              marker = obj.get('versionId')
+              if not isinstance(marker, str) or not marker.strip() or marker == 'null':
+                  print('E4 s3=invalid_marker github=skipped')
+                  return
+              detected = datetime.datetime.now(E4_TZ)
+              expected = e4_predecessor(s3, bucket, marker, ctx)
+              if not expected or expected == marker or e4_predecessor(s3, bucket, marker, ctx) != expected:
+                  print('E4 s3=stale_or_unresolved github=skipped')
+                  return
+              reply = s3.delete_object(Bucket=bucket, Key=E4_KEY, VersionId=marker)
+              if reply.get('DeleteMarker') is not True or reply.get('VersionId') != marker:
+                  raise RuntimeError('E4 delete unconfirmed')
+              current = s3.head_object(Bucket=bucket, Key=E4_KEY)
+              if current.get('VersionId') != expected or current.get('ContentLength', 0) <= 0:
+                  print('E4 s3=verification_mismatch github=skipped')
+                  return
+              restored = datetime.datetime.now(E4_TZ)
+              print('E4 s3=restored')
+              timeline = e4_timeline(record.get('eventTime'), detected, restored)
+              # R6 helper returns None for both success and failure.
+              gh_issue('[E4] 備份被刪 — 已自動還原', '已驗證目前存檔版本與大小。\n' + timeline,
+                       ['E4 刪備份', 'auto-remediated'])
+              print('E4 github=attempted_status_unknown')
+
+          def e4_notifications(s3, bucket, envelopes, ctx):
+              failed = False
+              for envelope in envelopes:
+                  if envelope.get('EventSource') != 'aws:sns':
+                      continue
+                  try:
+                      message = json.loads(envelope['Sns']['Message'])
+                  except (KeyError, TypeError, ValueError):
+                      continue
+                  if not isinstance(message, dict) or not isinstance(message.get('Records'), list):
+                      continue
+                  for record in message['Records']:
+                      if isinstance(record, dict):
+                          try:
+                              e4_record(s3, bucket, record, ctx)
+                          except Exception as error:
+                              code = getattr(error, 'response', {}).get('Error', {}).get('Code', type(error).__name__)
+                              print('E4 s3=unconfirmed github=skipped error_code=', code)
+                              failed = True
+              if failed:
+                  raise RuntimeError('E4 record processing incomplete')
+
           def handler(event, ctx):
               ec2 = boto3.client('ec2'); s3 = boto3.client('s3'); ssm = boto3.client('ssm')
               I = os.environ['INSTANCE_ID']; SG = os.environ['SG_ID']; B = os.environ['BUCKET']
@@ -229,17 +331,7 @@ Resources:
                   try: m = json.loads(recs[0]['Sns']['Message'])
                   except Exception: m = {}
                   if not isinstance(m, dict): m = {}  # plain-text notices (e.g. [E3] ... by ...) are not alarms
-                  if m.get('Records') and m['Records'][0].get('eventSource') == 'aws:s3':
-                      restored = []
-                      r = s3.list_object_versions(Bucket=B, Prefix='world/')
-                      for dm in r.get('DeleteMarkers', []):
-                          if dm.get('IsLatest'):
-                              s3.delete_object(Bucket=B, Key=dm['Key'], VersionId=dm['VersionId'])
-                              restored.append(dm['Key'])
-                      gh_issue('[E4] 備份被刪 — 已自動還原',
-                               '偵測時間：%s\n服務：S3 版本控制\n自動動作：移除 DeleteMarker，救回最新存檔\n還原檔案：%s' % (tpe(), ', '.join(restored) or '（當下無最新刪除標記）'),
-                               ['E4 刪備份', 'auto-remediated'])
-                      return
+                  e4_notifications(s3, B, recs, ctx)
                   if (m.get('AlarmName') or '').endswith('-E2-memory-high') and m.get('NewStateValue') == 'ALARM':
                       ssm.send_command(InstanceIds=[I], DocumentName='AWS-RunShellScript',
                                        Parameters={'commands': ['systemctl restart luanti || docker restart luanti || true']})
