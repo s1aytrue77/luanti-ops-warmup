@@ -249,7 +249,7 @@ Resources:
               default_privs = interact, shout
               creative_mode = false
               enable_damage = true
-              time_speed = 0
+              time_speed = 72
               world_start_time = 12000
               mg_name = $MAPGEN
               enable_rollback_recording = true
@@ -499,7 +499,7 @@ Resources:
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmName: !Sub "${AWS::StackName}-E1-server-down"
-      AlarmDescription: E1 Game not answering. Run - ops.sh start
+      AlarmDescription: E1 Game not answering. Auto-heal starts the EC2 again; see the GitHub incident Issue
       Namespace: Luanti
       MetricName: ServerUp
       Dimensions: [{Name: Stack, Value: !Ref "AWS::StackName"}]
@@ -515,7 +515,7 @@ Resources:
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmName: !Sub "${AWS::StackName}-E2-memory-high"
-      AlarmDescription: E2 Memory high. Run - ops.sh mem
+      AlarmDescription: E2 Memory high. Auto-heal restarts the game via SSM; see the GitHub incident Issue
       Namespace: CWAgent
       MetricName: mem_used_percent
       Dimensions: [{Name: InstanceId, Value: !Ref GameServer}]
@@ -531,7 +531,7 @@ Resources:
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmName: !Sub "${AWS::StackName}-E3-firewall-changed"
-      AlarmDescription: E3 Security group changed. Run - ops.sh fix-sg then ops.sh who
+      AlarmDescription: E3 Security group changed. AWS Config auto-heal adds the game port back; who did it is in CloudTrail
       Namespace: Luanti
       MetricName: !Sub "SecurityGroupChanges-${AWS::StackName}"
       Statistic: Sum
@@ -553,7 +553,7 @@ Resources:
           Arn: !Ref Alerts
           InputTransformer:
             InputPathsMap: {state: $.detail.state, time: $.time}
-            InputTemplate: '"[E1] Game server EC2 is now <state> at <time> (UTC). If it was stopped: ops.sh start"'
+            InputTemplate: '"[E1] Game server EC2 is now <state> at <time> (UTC). If it was stopped, auto-heal will start it again"'
   SgRule:
     Type: AWS::Events::Rule
     Properties:
@@ -566,7 +566,7 @@ Resources:
           Arn: !Ref Alerts
           InputTransformer:
             InputPathsMap: {who: $.detail.userIdentity.arn, what: $.detail.eventName, time: $.detail.eventTime, ip: $.detail.sourceIPAddress}
-            InputTemplate: '"[E3] <what> by <who> from <ip> at <time> (UTC). Run: ops.sh fix-sg"'
+            InputTemplate: '"[E3] <what> by <who> from <ip> at <time> (UTC). If the game port was removed, AWS Config auto-heal adds it back"'
   Budget:
     Type: AWS::Budgets::Budget
     Properties:
