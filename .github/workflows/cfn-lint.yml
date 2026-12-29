@@ -1,0 +1,27 @@
+name: CI - CloudFormation 檢查
+
+# 每次對 infra/ 的 PR 或推到 main，自動用 cfn-lint 驗證樣板。
+# 這是自動把關（lint），不取代組員互相 review。
+on:
+  pull_request:
+    paths:
+      - 'infra/**.yaml'
+      - 'infra/**.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'infra/**.yaml'
+      - 'infra/**.yml'
+
+jobs:
+  cfn-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 安裝 cfn-lint
+        run: pip install cfn-lint
+      - name: 檢查 CloudFormation 樣板
+        run: cfn-lint infra/*.yaml
