@@ -1,0 +1,133 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Luanti ops warm-up - threat detection alarms and dashboard (R6). Reads the logs of luanti-stack, changes nothing on the server
+# 部署：堆疊名稱 luanti-ops-detect，AlertTopicArn 填主堆疊 Outputs 的 AlertTopic（含帳號 ID，不要寫進 repo）
+# 移除：刪掉這個堆疊就好，不影響主機和自動修復
+# 費用：盡量留在 CloudWatch 免費額度（10 個自訂指標、10 個告警、3 個儀表板）。這裡用 3 個自訂指標、5 個告警、1 個儀表板
+#   指標不設 DefaultValue：沒有事件就不送資料，也就不計費。不要加回去
+# 注意：告警名稱不要以 -E2-memory-high 結尾，不然自動修復會重啟遊戲
+
+Parameters:
+  MainStackName: {Type: String, Default: luanti-ops, AllowedPattern: "[A-Za-z][A-Za-z0-9-]*", Description: Stack name of luanti-stack.yaml}
+  AlertTopicArn: {Type: String, AllowedPattern: "arn:aws[a-z-]*:sns:.+", Description: AlertTopic from the Outputs of the main stack}
+  InstanceId: {Type: "AWS::EC2::Instance::Id", Description: InstanceId from the Outputs of the main stack}
+  JoinThreshold: {Type: Number, Default: 10, Description: Player joins in 1 minute (E6)}
+  DigThreshold: {Type: Number, Default: 200, Description: Nodes dug by all players in 1 minute (E5). Check the normal level first}
+  PacketThreshold: {Type: Number, Default: 300000, Description: Packets received by the server in 5 minutes. Check the normal level first}
+
+Resources:
+  # ---------- 指標篩選器 ----------
+  # 1. 跳板主機做了危險操作。身分結尾是 /i-xxxx 代表從 EC2 主機發出；我們的 Lambda 和組員都不是
+  AttackFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Sub "/luanti/${MainStackName}/cloudtrail"
+      FilterPattern: '{ ($.userIdentity.arn = %/i-[0-9a-f]+$%) && (($.eventName = "StopInstances") || ($.eventName = "TerminateInstances") || ($.eventName = "RebootInstances") || ($.eventName = "RevokeSecurityGroupIngress") || ($.eventName = "ModifySecurityGroupRules") || ($.eventName = "SendCommand") || ($.eventName = "DeleteObject") || ($.eventName = "DeleteObjects")) }'
+      MetricTransformations: [{MetricNamespace: Luanti, MetricName: !Sub "AttackerActions-${MainStackName}", MetricValue: "1"}]
+  # 2. 有人動稽核、日誌或告警（不限身分，組員更新堆疊時也會響）
+  AuditFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Sub "/luanti/${MainStackName}/cloudtrail"
+      FilterPattern: '{ ($.eventName = "StopLogging") || ($.eventName = "DeleteTrail") || ($.eventName = "UpdateTrail") || ($.eventName = "PutEventSelectors") || ($.eventName = "DeleteLogGroup") || ($.eventName = "DeleteMetricFilter") || ($.eventName = "DeleteAlarms") || ($.eventName = "DisableAlarmActions") || ($.eventName = "DeleteFlowLogs") || ($.eventName = "StopConfigurationRecorder") || ($.eventName = "DeleteConfigurationRecorder") }'
+      MetricTransformations: [{MetricNamespace: Luanti, MetricName: !Sub "AuditTampering-${MainStackName}", MetricValue: "1"}]
+  # 3. 挖掘次數（E5）
+  DigFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Sub "/luanti/${MainStackName}/server"
+      FilterPattern: '"digs"'
+      MetricTransformations: [{MetricNamespace: Luanti, MetricName: !Sub "PlayerDigs-${MainStackName}", MetricValue: "1"}]
+  # ---------- 告警（玩家加入用主堆疊的 PlayerJoins，封包用 EC2 內建的免費指標） ----------
+  AttackAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${MainStackName}-sec-attacker-action"
+      AlarmDescription: A jump host stopped the server, changed the firewall, ran a command or deleted a backup. See R6-ATTACK in docs/r6-audit.md
+      Namespace: Luanti
+      MetricName: !Sub "AttackerActions-${MainStackName}"
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopicArn]
+      Tags: [{Key: Project, Value: luanti-warmup}]
+  AuditAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${MainStackName}-sec-audit-tampering"
+      AlarmDescription: Someone changed CloudTrail, logs, alarms or Config. First check if a teammate is updating a stack
+      Namespace: Luanti
+      MetricName: !Sub "AuditTampering-${MainStackName}"
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopicArn]
+      Tags: [{Key: Project, Value: luanti-warmup}]
+  JoinAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${MainStackName}-sec-join-flood"
+      AlarmDescription: E6 Many joins in one minute. See R6-E6 in docs/r6-audit.md, then R3 can use block-ip.yaml
+      Namespace: Luanti
+      MetricName: !Sub "PlayerJoins-${MainStackName}"
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: !Ref JoinThreshold
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopicArn]
+      Tags: [{Key: Project, Value: luanti-warmup}]
+  DigAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${MainStackName}-sec-dig-flood"
+      AlarmDescription: E5 Many nodes dug in one minute. See R6-E5 in docs/r6-audit.md, give the start time to R4
+      Namespace: Luanti
+      MetricName: !Sub "PlayerDigs-${MainStackName}"
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: !Ref DigThreshold
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopicArn]
+      Tags: [{Key: Project, Value: luanti-warmup}]
+  PacketAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${MainStackName}-sec-packet-flood"
+      AlarmDescription: The server is receiving far more packets than usual. The dashboard lists the top source IPs, then R3 can use block-ip.yaml
+      Namespace: AWS/EC2
+      MetricName: NetworkPacketsIn
+      Dimensions: [{Name: InstanceId, Value: !Ref InstanceId}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: !Ref PacketThreshold
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopicArn]
+      Tags: [{Key: Project, Value: luanti-warmup}]
+  # ---------- 儀表板（會顯示完整 IP，截圖要遮） ----------
+  SecurityDashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Sub "${MainStackName}-security"
+      DashboardBody: !Sub |
+        {"start":"-PT3H","widgets":[
+          {"type":"alarm","x":0,"y":0,"width":24,"height":3,"properties":{"title":"安全告警（綠色＝正常）","alarms":["${AttackAlarm.Arn}","${AuditAlarm.Arn}","${JoinAlarm.Arn}","${DigAlarm.Arn}","${PacketAlarm.Arn}"]}},
+          {"type":"metric","x":0,"y":3,"width":8,"height":6,"properties":{"title":"AWS 攻擊跡象","region":"${AWS::Region}","view":"timeSeries","stat":"Sum","period":60,"metrics":[["Luanti","AttackerActions-${MainStackName}"],["Luanti","AuditTampering-${MainStackName}"]]}},
+          {"type":"metric","x":8,"y":3,"width":8,"height":6,"properties":{"title":"遊戲內異常","region":"${AWS::Region}","view":"timeSeries","stat":"Sum","period":60,"metrics":[["Luanti","PlayerJoins-${MainStackName}"],["Luanti","PlayerDigs-${MainStackName}",{"yAxis":"right"}]]}},
+          {"type":"metric","x":16,"y":3,"width":8,"height":6,"properties":{"title":"主機收到的封包","region":"${AWS::Region}","view":"timeSeries","stat":"Sum","period":300,"metrics":[["AWS/EC2","NetworkPacketsIn","InstanceId","${InstanceId}"]]}},
+          {"type":"log","x":0,"y":9,"width":24,"height":7,"properties":{"title":"改東西的操作：誰、幾點（UTC）、從哪裡、做了什麼","region":"${AWS::Region}","view":"table","query":"SOURCE '/luanti/${MainStackName}/cloudtrail' | fields eventTime, eventName, userIdentity.arn, sourceIPAddress, errorCode | filter eventName in ['StopInstances','StartInstances','TerminateInstances','RebootInstances','RevokeSecurityGroupIngress','AuthorizeSecurityGroupIngress','ModifySecurityGroupRules','SendCommand','DeleteObject','DeleteObjects'] | sort @timestamp desc | limit 50"}},
+          {"type":"log","x":0,"y":16,"width":24,"height":6,"properties":{"title":"遊戲埠流量最多的來源 IP","region":"${AWS::Region}","view":"table","query":"SOURCE '/luanti/${MainStackName}/flowlogs' | filter dstPort = 30000 and protocol = 17 | stats sum(packets) as total by srcAddr, action | sort total desc | limit 20"}}
+        ]}
+
+Outputs:
+  DashboardUrl: {Value: !Sub "https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards/dashboard/${MainStackName}-security"}
