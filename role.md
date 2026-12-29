@@ -20,7 +20,7 @@
 - 部署順序：先 `luanti-stack.yaml`，再 `luanti-autoheal.yaml`；autoheal 的 `GitHubRepo` 填 `s1aytrue77/luanti-ops-warmup`。
 - 送 PR 前跑 `cfn-lint infra/*.yaml`（CI 也會自動跑）。
 - 更新堆疊前先看 Change Set；**看到 `GameServer` 或 `BackupBucket` 要取代或刪除，就停下來問主人**。
-- 下課關機：先停用 E1 的 EventBridge 規則，否則自動修復會把主機開回來。
+- 上課排程（#46，台灣時間）：每週四 11:50 自動開機並啟用 E1 規則；18:30 停用 E1、18:31 自動關機（下課後留 30 分鐘緩衝）。其他時間要用就手動開機；這時 E1 規則是關的，關機不會被開回來。非上課時間要測 E1，先手動啟用規則，測完再停用。
 
 ## 共用 YAML 段落負責人（改前先開卡、找負責人 review）
 | 檔案 | 段落 | 負責人 |

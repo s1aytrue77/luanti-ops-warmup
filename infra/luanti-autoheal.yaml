@@ -7,6 +7,13 @@ Parameters:
   AlertTopicArn: {Type: String, Description: "主 stack 的告警 SNS ARN（Outputs AlertTopic）；S3 刪除與告警經此轉給 Lambda"}
   GitHubRepo: {Type: String, Default: "s1aytrue77/luanti-ops-warmup", Description: "owner/repo，自動開 Issue 的目標"}
   GamePort: {Type: Number, Default: 30000}
+  # 上課排程 (#46)，台灣時間
+  ClassDay: {Type: String, Default: THU, AllowedValues: [MON, TUE, WED, THU, FRI, SAT, SUN], Description: "上課星期幾"}
+  ClassStartHour: {Type: Number, Default: 11, MinValue: 0, MaxValue: 23, Description: "自動開機的小時（上課前 10 分鐘）"}
+  ClassStartMinute: {Type: Number, Default: 50, MinValue: 0, MaxValue: 59, Description: "自動開機的分鐘"}
+  ClassEndHour: {Type: Number, Default: 18, MinValue: 0, MaxValue: 23, Description: "停用 E1 的小時（下課後留緩衝）"}
+  ClassEndMinute: {Type: Number, Default: 30, MinValue: 0, MaxValue: 58, Description: "停用 E1 的分鐘"}
+  ClassStopMinute: {Type: Number, Default: 31, MinValue: 1, MaxValue: 59, Description: "關機的分鐘，要比 ClassEndMinute 晚（先停 E1 再關機）"}
   TagKey: {Type: String, Default: Project}
   TagValue: {Type: String, Default: luanti-warmup}
 Resources:
@@ -401,8 +408,69 @@ Resources:
   PermSns:
     Type: AWS::Lambda::Permission
     Properties: {FunctionName: !Ref RemediationFunction, Action: lambda:InvokeFunction, Principal: sns.amazonaws.com, SourceArn: !Ref AlertTopicArn}
+  # ---------- 上課排程 (R2, #46)：週四 11:50 開機＋啟用 E1；18:30 停用 E1、18:31 關機（台灣時間，下課後留 30 分鐘緩衝） ----------
+  # 其他時間主機關著、E1 規則關著；手動開機不會被自動關掉
+  ScheduleRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{Effect: Allow, Principal: {Service: scheduler.amazonaws.com}, Action: sts:AssumeRole, Condition: {StringEquals: {"aws:SourceAccount": !Ref "AWS::AccountId"}}}]
+      Policies:
+        - PolicyName: class-schedule
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - {Effect: Allow, Action: [ec2:StartInstances, ec2:StopInstances], Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${InstanceId}"}
+              - {Effect: Allow, Action: [events:EnableRule, events:DisableRule], Resource: !GetAtt Ec2StopRule.Arn}
+      Tags: [{Key: !Ref TagKey, Value: !Ref TagValue}]
+  ClassStartServer:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Description: "#46 週四 11:50 開遊戲主機"
+      ScheduleExpression: !Sub "cron(${ClassStartMinute} ${ClassStartHour} ? * ${ClassDay} *)"
+      ScheduleExpressionTimezone: Asia/Taipei
+      FlexibleTimeWindow: {Mode: "OFF"}
+      Target:
+        Arn: arn:aws:scheduler:::aws-sdk:ec2:startInstances
+        RoleArn: !GetAtt ScheduleRole.Arn
+        Input: !Sub '{"InstanceIds":["${InstanceId}"]}'
+  ClassEnableE1:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Description: "#46 週四 11:50 啟用 E1 自動開機規則"
+      ScheduleExpression: !Sub "cron(${ClassStartMinute} ${ClassStartHour} ? * ${ClassDay} *)"
+      ScheduleExpressionTimezone: Asia/Taipei
+      FlexibleTimeWindow: {Mode: "OFF"}
+      Target:
+        Arn: arn:aws:scheduler:::aws-sdk:eventbridge:enableRule
+        RoleArn: !GetAtt ScheduleRole.Arn
+        Input: !Sub '{"Name":"${Ec2StopRule}"}'
+  ClassDisableE1:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Description: "#46 週四 18:30 停用 E1 規則（先停規則，關機才不會被開回來）"
+      ScheduleExpression: !Sub "cron(${ClassEndMinute} ${ClassEndHour} ? * ${ClassDay} *)"
+      ScheduleExpressionTimezone: Asia/Taipei
+      FlexibleTimeWindow: {Mode: "OFF"}
+      Target:
+        Arn: arn:aws:scheduler:::aws-sdk:eventbridge:disableRule
+        RoleArn: !GetAtt ScheduleRole.Arn
+        Input: !Sub '{"Name":"${Ec2StopRule}"}'
+  ClassStopServer:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Description: "#46 週四 18:31 關遊戲主機"
+      ScheduleExpression: !Sub "cron(${ClassStopMinute} ${ClassEndHour} ? * ${ClassDay} *)"
+      ScheduleExpressionTimezone: Asia/Taipei
+      FlexibleTimeWindow: {Mode: "OFF"}
+      Target:
+        Arn: arn:aws:scheduler:::aws-sdk:ec2:stopInstances
+        RoleArn: !GetAtt ScheduleRole.Arn
+        Input: !Sub '{"InstanceIds":["${InstanceId}"]}'
 Outputs:
   ConfigRuleName: {Value: !Sub "${AWS::StackName}-game-port-open"}
   RemediationFunction: {Value: !Ref RemediationFunction}
   GitHubTokenSecret: {Value: !Ref GitHubToken, Description: "部署後在此填入 GitHub token"}
   ConfigHistoryBucket: {Value: !Ref ConfigBucket}
+  Ec2StopRuleName: {Value: !Ref Ec2StopRule, Description: "E1 規則名稱；非上課時間要測試可手動啟用"}
