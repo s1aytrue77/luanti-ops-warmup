@@ -153,20 +153,43 @@ Resources:
     Type: AWS::SNS::Subscription
     Condition: HasDetectEmail
     Properties: {TopicArn: !Ref AlertsDetect, Protocol: email, Endpoint: !Ref DetectEmail}
-  AlertsSplitPolicy:
+  # SNS TopicPolicy 每條 statement 的 Resource 只能對應單一主題，所以每個分流主題各一個 policy
+  AlertsHostPolicy:
     Type: AWS::SNS::TopicPolicy
     Properties:
-      Topics: [!Ref AlertsHost, !Ref AlertsFw, !Ref AlertsBackup, !Ref AlertsDetect]
+      Topics: [!Ref AlertsHost]
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
-          - {Sid: events, Effect: Allow, Principal: {Service: events.amazonaws.com}, Action: sns:Publish, Resource: [!Ref AlertsHost, !Ref AlertsFw, !Ref AlertsBackup, !Ref AlertsDetect]}
-          - Sid: alarmsAndS3
-            Effect: Allow
-            Principal: {Service: [cloudwatch.amazonaws.com, s3.amazonaws.com]}
-            Action: sns:Publish
-            Resource: [!Ref AlertsHost, !Ref AlertsFw, !Ref AlertsBackup, !Ref AlertsDetect]
-            Condition: {StringEquals: {"aws:SourceAccount": !Ref "AWS::AccountId"}}
+          - {Sid: events, Effect: Allow, Principal: {Service: events.amazonaws.com}, Action: sns:Publish, Resource: !Ref AlertsHost}
+          - {Sid: alarmsAndS3, Effect: Allow, Principal: {Service: [cloudwatch.amazonaws.com, s3.amazonaws.com]}, Action: sns:Publish, Resource: !Ref AlertsHost, Condition: {StringEquals: {"aws:SourceAccount": !Ref "AWS::AccountId"}}}
+  AlertsFwPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref AlertsFw]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Sid: events, Effect: Allow, Principal: {Service: events.amazonaws.com}, Action: sns:Publish, Resource: !Ref AlertsFw}
+          - {Sid: alarmsAndS3, Effect: Allow, Principal: {Service: [cloudwatch.amazonaws.com, s3.amazonaws.com]}, Action: sns:Publish, Resource: !Ref AlertsFw, Condition: {StringEquals: {"aws:SourceAccount": !Ref "AWS::AccountId"}}}
+  AlertsBackupPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref AlertsBackup]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Sid: events, Effect: Allow, Principal: {Service: events.amazonaws.com}, Action: sns:Publish, Resource: !Ref AlertsBackup}
+          - {Sid: alarmsAndS3, Effect: Allow, Principal: {Service: [cloudwatch.amazonaws.com, s3.amazonaws.com]}, Action: sns:Publish, Resource: !Ref AlertsBackup, Condition: {StringEquals: {"aws:SourceAccount": !Ref "AWS::AccountId"}}}
+  AlertsDetectPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref AlertsDetect]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Sid: events, Effect: Allow, Principal: {Service: events.amazonaws.com}, Action: sns:Publish, Resource: !Ref AlertsDetect}
+          - {Sid: alarmsAndS3, Effect: Allow, Principal: {Service: [cloudwatch.amazonaws.com, s3.amazonaws.com]}, Action: sns:Publish, Resource: !Ref AlertsDetect, Condition: {StringEquals: {"aws:SourceAccount": !Ref "AWS::AccountId"}}}
   # ---------- Storage (R4) ----------
   BackupBucket:
     Type: AWS::S3::Bucket
