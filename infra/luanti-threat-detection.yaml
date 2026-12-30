@@ -9,10 +9,14 @@ Description: Luanti ops warm-up - threat detection alarms and dashboard (R6). Re
 Parameters:
   MainStackName: {Type: String, Default: luanti-ops, AllowedPattern: "[A-Za-z][A-Za-z0-9-]*", Description: Stack name of luanti-stack.yaml}
   AlertTopicArn: {Type: String, AllowedPattern: "arn:aws[a-z-]*:sns:.+", Description: AlertTopic from the Outputs of the main stack}
+  AlertsDetectArn: {Type: String, Default: "", Description: "AlertTopicDetect from the main stack Outputs (#37)。偵測告警分流給 R6；留白則只進 AlertTopic"}
   InstanceId: {Type: "AWS::EC2::Instance::Id", Description: InstanceId from the Outputs of the main stack}
   JoinThreshold: {Type: Number, Default: 10, Description: Player joins in 1 minute (E6)}
   DigThreshold: {Type: Number, Default: 200, Description: Nodes dug by all players in 1 minute (E5). Check the normal level first}
   PacketThreshold: {Type: Number, Default: 300000, Description: Packets received by the server in 5 minutes. Check the normal level first}
+
+Conditions:
+  HasDetect: !Not [!Equals [!Ref AlertsDetectArn, ""]]
 
 Resources:
   # ---------- 指標篩選器 ----------
@@ -51,7 +55,7 @@ Resources:
       Threshold: 1
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
-      AlarmActions: [!Ref AlertTopicArn]
+      AlarmActions: !If [HasDetect, [!Ref AlertTopicArn, !Ref AlertsDetectArn], [!Ref AlertTopicArn]]
       Tags: [{Key: Project, Value: luanti-warmup}]
   AuditAlarm:
     Type: AWS::CloudWatch::Alarm
@@ -66,7 +70,7 @@ Resources:
       Threshold: 1
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
-      AlarmActions: [!Ref AlertTopicArn]
+      AlarmActions: !If [HasDetect, [!Ref AlertTopicArn, !Ref AlertsDetectArn], [!Ref AlertTopicArn]]
       Tags: [{Key: Project, Value: luanti-warmup}]
   JoinAlarm:
     Type: AWS::CloudWatch::Alarm
@@ -81,7 +85,7 @@ Resources:
       Threshold: !Ref JoinThreshold
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
-      AlarmActions: [!Ref AlertTopicArn]
+      AlarmActions: !If [HasDetect, [!Ref AlertTopicArn, !Ref AlertsDetectArn], [!Ref AlertTopicArn]]
       Tags: [{Key: Project, Value: luanti-warmup}]
   DigAlarm:
     Type: AWS::CloudWatch::Alarm
@@ -96,7 +100,7 @@ Resources:
       Threshold: !Ref DigThreshold
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
-      AlarmActions: [!Ref AlertTopicArn]
+      AlarmActions: !If [HasDetect, [!Ref AlertTopicArn, !Ref AlertsDetectArn], [!Ref AlertTopicArn]]
       Tags: [{Key: Project, Value: luanti-warmup}]
   PacketAlarm:
     Type: AWS::CloudWatch::Alarm
@@ -112,7 +116,7 @@ Resources:
       Threshold: !Ref PacketThreshold
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
-      AlarmActions: [!Ref AlertTopicArn]
+      AlarmActions: !If [HasDetect, [!Ref AlertTopicArn, !Ref AlertsDetectArn], [!Ref AlertTopicArn]]
       Tags: [{Key: Project, Value: luanti-warmup}]
   # ---------- 儀表板（會顯示完整 IP，截圖要遮） ----------
   SecurityDashboard:

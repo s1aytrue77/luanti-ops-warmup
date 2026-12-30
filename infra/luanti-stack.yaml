@@ -1,7 +1,12 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: Luanti ops exercise - game server, backup, monitoring, audit (T01-T22)
 Parameters:
-  AlertEmail: {Type: String, Description: "Email for alarms and budget (more can be added later)", AllowedPattern: "[^@ ]+@[^@ ]+[.][^@ ]+"}
+  AlertEmail: {Type: String, Description: "收全部告警 + 預算通知的信箱 (firehose, 建議 R5 監控)", AllowedPattern: "[^@ ]+@[^@ ]+[.][^@ ]+"}
+  # 分流收件人 (#37)：空白=不訂閱。部署時填，不寫進 repo。之後有人要加就改參數再更新堆疊。
+  HostEmail: {Type: String, Default: "", Description: "E1/E2 主機告警收件人 (R2)。留白則不建立訂閱"}
+  FwEmail: {Type: String, Default: "", Description: "E3 防火牆告警收件人 (R3)。留白則不建立訂閱"}
+  BackupEmail: {Type: String, Default: "", Description: "E4 備份告警收件人 (R4)。留白則不建立訂閱"}
+  DetectEmail: {Type: String, Default: "", Description: "偵測告警收件人 (R6)。留白則不建立訂閱"}
   AdminName: {Type: String, Default: admin, Description: "In-game admin name. Log in with this name FIRST and set its password", AllowedPattern: "[A-Za-z0-9_-]{1,19}"}
   TagKey: {Type: String, Default: Project, Description: "Tag key required by the teacher"}
   TagValue: {Type: String, Default: luanti-warmup, Description: "Tag value required by the teacher"}
@@ -19,6 +24,12 @@ Parameters:
   AmiId:
     Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
     Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+Conditions:
+  # #37：只有填了 email 的分流主題才建立訂閱
+  HasHostEmail: !Not [!Equals [!Ref HostEmail, ""]]
+  HasFwEmail: !Not [!Equals [!Ref FwEmail, ""]]
+  HasBackupEmail: !Not [!Equals [!Ref BackupEmail, ""]]
+  HasDetectEmail: !Not [!Equals [!Ref DetectEmail, ""]]
 Resources:
   # ---------- Network (R3) ----------
   Vpc:
@@ -113,6 +124,49 @@ Resources:
             Action: sns:Publish
             Resource: !Ref Alerts
             Condition: {StringEquals: {"aws:SourceAccount": !Ref "AWS::AccountId"}}
+  # ---------- 分流告警主題 (R5, #37)：各事件各自一個主題，收件人各收各的；Alerts 仍收全部 ----------
+  AlertsHost:
+    Type: AWS::SNS::Topic
+    Properties: {Tags: [{Key: Name, Value: !Sub "${AWS::StackName}-host"}, {Key: !Ref TagKey, Value: !Ref TagValue}]}
+  AlertsHostMail:
+    Type: AWS::SNS::Subscription
+    Condition: HasHostEmail
+    Properties: {TopicArn: !Ref AlertsHost, Protocol: email, Endpoint: !Ref HostEmail}
+  AlertsFw:
+    Type: AWS::SNS::Topic
+    Properties: {Tags: [{Key: Name, Value: !Sub "${AWS::StackName}-fw"}, {Key: !Ref TagKey, Value: !Ref TagValue}]}
+  AlertsFwMail:
+    Type: AWS::SNS::Subscription
+    Condition: HasFwEmail
+    Properties: {TopicArn: !Ref AlertsFw, Protocol: email, Endpoint: !Ref FwEmail}
+  AlertsBackup:
+    Type: AWS::SNS::Topic
+    Properties: {Tags: [{Key: Name, Value: !Sub "${AWS::StackName}-backup"}, {Key: !Ref TagKey, Value: !Ref TagValue}]}
+  AlertsBackupMail:
+    Type: AWS::SNS::Subscription
+    Condition: HasBackupEmail
+    Properties: {TopicArn: !Ref AlertsBackup, Protocol: email, Endpoint: !Ref BackupEmail}
+  AlertsDetect:
+    Type: AWS::SNS::Topic
+    Properties: {Tags: [{Key: Name, Value: !Sub "${AWS::StackName}-detect"}, {Key: !Ref TagKey, Value: !Ref TagValue}]}
+  AlertsDetectMail:
+    Type: AWS::SNS::Subscription
+    Condition: HasDetectEmail
+    Properties: {TopicArn: !Ref AlertsDetect, Protocol: email, Endpoint: !Ref DetectEmail}
+  AlertsSplitPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref AlertsHost, !Ref AlertsFw, !Ref AlertsBackup, !Ref AlertsDetect]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Sid: events, Effect: Allow, Principal: {Service: events.amazonaws.com}, Action: sns:Publish, Resource: [!Ref AlertsHost, !Ref AlertsFw, !Ref AlertsBackup, !Ref AlertsDetect]}
+          - Sid: alarmsAndS3
+            Effect: Allow
+            Principal: {Service: [cloudwatch.amazonaws.com, s3.amazonaws.com]}
+            Action: sns:Publish
+            Resource: [!Ref AlertsHost, !Ref AlertsFw, !Ref AlertsBackup, !Ref AlertsDetect]
+            Condition: {StringEquals: {"aws:SourceAccount": !Ref "AWS::AccountId"}}
   # ---------- Storage (R4) ----------
   BackupBucket:
     Type: AWS::S3::Bucket
@@ -122,6 +176,9 @@ Resources:
       BucketEncryption: {ServerSideEncryptionConfiguration: [{ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}}]}
       PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
       NotificationConfiguration:
+        # 原本寄給 Alerts 的那條保留（E4 自動修復靠它觸發）。S3 不允許同一事件設兩條通知，
+        # 所以備份分流 (#37) 改走 EventBridge（見 BackupDeleteRule）。
+        EventBridgeConfiguration: {EventBridgeEnabled: true}
         TopicConfigurations: [{Event: "s3:ObjectRemoved:*", Topic: !Ref Alerts}]
       LifecycleConfiguration:
         Rules:
@@ -509,8 +566,8 @@ Resources:
       Threshold: 1
       ComparisonOperator: LessThanThreshold
       TreatMissingData: breaching
-      AlarmActions: [!Ref Alerts]
-      OKActions: [!Ref Alerts]
+      AlarmActions: [!Ref Alerts, !Ref AlertsHost]
+      OKActions: [!Ref Alerts, !Ref AlertsHost]
   MemoryAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
@@ -525,8 +582,8 @@ Resources:
       Threshold: !Ref MemoryAlarmPercent
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
-      AlarmActions: [!Ref Alerts]
-      OKActions: [!Ref Alerts]
+      AlarmActions: [!Ref Alerts, !Ref AlertsHost]
+      OKActions: [!Ref Alerts, !Ref AlertsHost]
   SgAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
@@ -540,7 +597,7 @@ Resources:
       Threshold: 1
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
-      AlarmActions: [!Ref Alerts]
+      AlarmActions: [!Ref Alerts, !Ref AlertsFw]
   InstanceStateRule:
     Type: AWS::Events::Rule
     Properties:
@@ -551,6 +608,11 @@ Resources:
       Targets:
         - Id: mail
           Arn: !Ref Alerts
+          InputTransformer:
+            InputPathsMap: {state: $.detail.state, time: $.time}
+            InputTemplate: '"[E1] Game server EC2 is now <state> at <time> (UTC). If it was stopped, auto-heal will start it again"'
+        - Id: host
+          Arn: !Ref AlertsHost
           InputTransformer:
             InputPathsMap: {state: $.detail.state, time: $.time}
             InputTemplate: '"[E1] Game server EC2 is now <state> at <time> (UTC). If it was stopped, auto-heal will start it again"'
@@ -567,6 +629,25 @@ Resources:
           InputTransformer:
             InputPathsMap: {who: $.detail.userIdentity.arn, what: $.detail.eventName, time: $.detail.eventTime, ip: $.detail.sourceIPAddress}
             InputTemplate: '"[E3] <what> by <who> from <ip> at <time> (UTC). If the game port was removed, AWS Config auto-heal adds it back"'
+        - Id: fw
+          Arn: !Ref AlertsFw
+          InputTransformer:
+            InputPathsMap: {who: $.detail.userIdentity.arn, what: $.detail.eventName, time: $.detail.eventTime, ip: $.detail.sourceIPAddress}
+            InputTemplate: '"[E3] <what> by <who> from <ip> at <time> (UTC). If the game port was removed, AWS Config auto-heal adds it back"'
+  BackupDeleteRule:
+    # E4 備份分流 (#37)：備份桶刪檔事件改走 EventBridge 寄到 AlertsBackup；S3→Alerts 那條不動
+    Type: AWS::Events::Rule
+    Properties:
+      EventPattern:
+        source: [aws.s3]
+        detail-type: ["Object Deleted"]
+        detail: {bucket: {name: [!Ref BackupBucket]}}
+      Targets:
+        - Id: backup
+          Arn: !Ref AlertsBackup
+          InputTransformer:
+            InputPathsMap: {key: $.detail.object.key, time: $.time}
+            InputTemplate: '"[E4] Backup object <key> deleted at <time> (UTC). Auto-heal restores from S3 versioning; see the GitHub incident Issue"'
   Budget:
     Type: AWS::Budgets::Budget
     Properties:
@@ -835,5 +916,9 @@ Outputs:
   MediaBucketName: {Value: !Ref MediaBucket}
   TrailBucketName: {Value: !Ref TrailBucket}
   AlertTopic: {Value: !Ref Alerts}
+  AlertTopicHost: {Description: "E1/E2 主機分流主題 (#37)", Value: !Ref AlertsHost}
+  AlertTopicFw: {Description: "E3 防火牆分流主題 (#37)", Value: !Ref AlertsFw}
+  AlertTopicBackup: {Description: "E4 備份分流主題 (#37)", Value: !Ref AlertsBackup}
+  AlertTopicDetect: {Description: "偵測分流主題 (#37)；偵測堆疊的 AlertsDetectArn 填這個", Value: !Ref AlertsDetect}
   TrailArn: {Value: !GetAtt Trail.Arn}
   DashboardUrl: {Value: !Sub "https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards/dashboard/${AWS::StackName}"}
