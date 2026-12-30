@@ -71,17 +71,35 @@ Resources:
               msg = sns.get("Message") or ""
               try:
                   a = json.loads(msg)
-                  name = a.get("AlarmName", "")
+              except (ValueError, TypeError):
+                  a = None
+              # CloudWatch 告警（dict 且有 AlarmName）
+              if isinstance(a, dict) and a.get("AlarmName"):
                   state = a.get("NewStateValue", "")
                   reason = a.get("NewStateReason", "")
                   emoji = {"ALARM": ":red_circle:", "OK": ":large_green_circle:",
                            "INSUFFICIENT_DATA": ":white_circle:"}.get(state, ":bell:")
-                  lines = ["%s *%s* -> *%s*" % (emoji, name, state)]
+                  lines = ["%s *%s* -> *%s*" % (emoji, a.get("AlarmName", ""), state)]
                   if reason:
                       lines.append(reason)
                   return "\n".join(lines)
-              except (ValueError, TypeError):
-                  return ":bell: *%s*\n%s" % (subject, msg)
+              # S3 事件：備份被刪（E4）
+              if isinstance(a, dict) and isinstance(a.get("Records"), list):
+                  outs = []
+                  for r in a["Records"]:
+                      if not isinstance(r, dict):
+                          continue
+                      s3 = r.get("s3", {}) or {}
+                      b = (s3.get("bucket", {}) or {}).get("name", "")
+                      k = (s3.get("object", {}) or {}).get("key", "")
+                      outs.append(":red_circle: *S3 %s*\n%s/%s" % (r.get("eventName", ""), b, k))
+                  if outs:
+                      return "\n".join(outs)
+              # EventBridge 純文字訊息（E1/E3）：json.loads 後是字串
+              if isinstance(a, str) and a.strip():
+                  return ":bell: %s" % a
+              # 退路：原始訊息
+              return ":bell: *%s*\n%s" % (subject, msg)
 
           def handler(event, _ctx):
               url = _webhook()
