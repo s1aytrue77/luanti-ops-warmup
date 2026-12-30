@@ -340,8 +340,13 @@ Resources:
                   if not isinstance(m, dict): m = {}  # plain-text notices (e.g. [E3] ... by ...) are not alarms
                   e4_notifications(s3, B, recs, ctx)
                   if (m.get('AlarmName') or '').endswith('-E2-memory-high') and m.get('NewStateValue') == 'ALARM':
-                      ssm.send_command(InstanceIds=[I], DocumentName='AWS-RunShellScript',
-                                       Parameters={'commands': ['systemctl restart luanti || docker restart luanti || true']})
+                      try:
+                          r = ssm.send_command(InstanceIds=[I], DocumentName='AWS-RunShellScript',
+                                               Parameters={'commands': ['systemctl restart luanti || docker restart luanti || true']})
+                          print('E2 ssm=sent command_id=%s' % r['Command']['CommandId'])
+                      except Exception as e:
+                          print('E2 ssm=failed error=%s' % type(e).__name__)
+                          raise
                       gh_issue('[E2] 資源過載（%s）— 已自動重啟' % m.get('AlarmName'),
                                '偵測時間：%s\n告警：%s\n自動動作：SSM 重啟遊戲容器' % (tpe(), (m.get('NewStateReason') or '')[:300]),
                                ['E2 灌記憶體', 'auto-remediated'])
