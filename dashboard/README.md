@@ -49,3 +49,23 @@ npm run preview
 - 兩筆 Lambda 執行時間包含使用修復角色的成功新增操作。完整事件內容與 Request ID 關聯待驗證。
 - [R6 審查](https://github.com/s1aytrue77/luanti-ops-warmup/pull/40#issuecomment-8177543019) 確認兩次日誌均有 `github token not set yet`，當時未開 Issue；token 於 12/29 14:01（台灣時間）才設定。另補兩筆 12/29 Lambda 執行及三筆 12/28 AttributeError，失敗標在 END，不視為新的 E3 事故。原有時間不改；新增 Lambda 以 R6 提供的台灣時間換算 UTC，原報告時間與來源保留。初始 Config 快照及 21:39:20 Lambda 尚未由 R6 逐筆複核。
 - [R3 連線紀錄](https://github.com/s1aytrue77/luanti-ops-warmup/issues/4#issuecomment-8152570486) 及 [PR 審查](https://github.com/s1aytrue77/luanti-ops-warmup/pull/40#issuecomment-8177958165)：第一次事故後 12/28 21:53 成功進入遊戲，伺服器與 Flow Logs 一致。此為組員查核回報，僅分鐘精度；非逐筆 AWS 原始日誌。實際中斷秒數及第二次連線仍待驗證。其他四個不合規安全群組與遊戲無關（R3 根據 R2 紀錄判斷，未逐筆核對），不納入 E3 回放。
+
+## 驗收當日 Live Mode（本機唯讀）
+
+原本 Replay 為已提交的歷史證據；Live Mode 則每輪從 AWS 與 GitHub 讀取實際狀態，兩者不混用。Windows 使用兩個 PowerShell 視窗，先進入 dashboard：
+
+```powershell
+cd "$HOME\Documents\Codex\2026-12-21\new-chat-2\luanti-ops-warmup-work\dashboard"
+aws sts get-caller-identity --profile luanti --query "length(Account)" --output text
+npm.cmd run live -- --once
+```
+
+如果 AWS 已登入並可查詢，第一輪會顯示各來源查詢及資源狀態。若登入失效，使用 aws login --profile luanti --region ap-southeast-2 重新登入；GitHub CLI 使用既有 gh auth status 帳號。請勿將憑證、原始 API 輸出或登入網址貼到 Issue。
+
+第一個視窗執行 npm.cmd run live；第二個視窗執行 npm.cmd run dev -- --host 127.0.0.1。瀏覽器打開 http://127.0.0.1:5173/ 並切換「當日 Live」。每次完成一輪收集後等待 15 秒，再讀取下一輪，瀏覽器每 3 秒讀本機快照。按 Ctrl+C 分別停止兩個程式。收集器不修改 AWS/GitHub；AWS API 使用仍可能產生費用，僅於必要時啟動。
+
+- E1 為 EC2 instance state；E2 為 CloudWatch E2 memory alarm state，非精確記憶體數值；E3 檢查指定 Security Group 的 UDP 30000 / 0.0.0.0/0；E4 檢查指定備份鍵的最新資料版本或 Delete Marker。
+- AWS Config、CloudWatch 歷史、Lambda E4 日誌、GitHub auto-remediated 通報是獨立來源。當日前 20 筆 Config 歷史（查詢實際回傳最近 20 筆後依台灣日期篩選）、100 筆 alarm history、200 筆 Lambda log、500 筆本機事件上限；可能延遲或遺漏。通報不等於復原成功；輪詢變更時間不等於事故時間。停止 EC2 不一定是事故。
+- 查詢失敗顯示未確認；快照超過 90 秒或連線失敗時顯示過期。每個來源獨立顯示。歷史紀錄不推定玩家狀態，不能證明完整 E1/E2 修復流程或完整 RTO。
+- 去識別化本機資料寫入 .live/snapshot.json（git 忽略），Vite dev server 透過本機 GET /api/live 讀取；不包含帳號、資源 ID、版本 ID、日誌全文、Issue 標題／內文或憑證。靜態建置不含此本機 API，不應用 GitHub Pages 作為 Live 主機。
+- npm test 包含 mock collector 測試；實際 AWS/GitHub 權限及端到端事故驗證需另外執行。不要為驗證自行刪除資源或改 IAM。
