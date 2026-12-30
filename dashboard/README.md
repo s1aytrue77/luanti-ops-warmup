@@ -69,3 +69,8 @@ npm.cmd run live -- --once
 - 查詢失敗顯示未確認；快照超過 90 秒或連線失敗時顯示過期。每個來源獨立顯示。歷史紀錄不推定玩家狀態，不能證明完整 E1/E2 修復流程或完整 RTO。
 - 去識別化本機資料寫入 .live/snapshot.json（git 忽略），Vite dev server 透過本機 GET /api/live 讀取；不包含帳號、資源 ID、版本 ID、日誌全文、Issue 標題／內文或憑證。靜態建置不含此本機 API，不應用 GitHub Pages 作為 Live 主機。
 - npm test 包含 mock collector 測試；實際 AWS/GitHub 權限及端到端事故驗證需另外執行。不要為驗證自行刪除資源或改 IAM。
+### E2 SSM evidence
+
+- Live Mode reads `ssm list-commands` for the current stack instance, filtered to today's Taiwan date and `AWS-RunShellScript` (up to 100 results). Only the exact existing remediation command `systemctl restart luanti || docker restart luanti || true` and exact single-instance target qualify. Pending commands may not appear with the instance filter; missing parameters or no matching results do not establish that remediation did not occur.
+- Each matched command has a pseudonymous stable event ID, its original request timestamp, and the latest observed SSM status/time. The command's raw ID, target IDs, parameters and output are not emitted. Matching the command does not establish that Lambda sent it, and `Success` does not establish service recovery because the script can exit successfully even if both restart attempts fail. Obtain independent service/connection evidence during the authorized acceptance test.
+- `SSM E2 commands: OK` means the read succeeded, not that an E2 incident occurred. `UNAVAILABLE` means the read failed; do not expand IAM permissions without separate approval.

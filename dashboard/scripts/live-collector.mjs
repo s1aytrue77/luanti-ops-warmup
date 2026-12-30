@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -12,7 +13,7 @@ const profile = 'luanti';
 const key = 'world/world.tar.gz';
 const dir = fileURLToPath(new URL('../.live/', import.meta.url));
 const file = join(dir, 'snapshot.json');
-const supported = new Set(['cloudformation describe-stacks', 'ec2 describe-instances', 'ec2 describe-security-groups', 'cloudwatch describe-alarms', 'cloudwatch describe-alarm-history', 'configservice get-resource-config-history', 's3api list-object-versions', 'logs filter-log-events']);
+const supported = new Set(['cloudformation describe-stacks', 'ec2 describe-instances', 'ec2 describe-security-groups', 'cloudwatch describe-alarms', 'cloudwatch describe-alarm-history', 'configservice get-resource-config-history', 's3api list-object-versions', 'logs filter-log-events', 'ssm list-commands']);
 const fallback = 'C:/Program Files/Amazon/AWSCLIV2/aws.exe';
 const awsExe = process.platform === 'win32' && existsSync(fallback) ? fallback : 'aws';
 async function json(exe, args) {
@@ -54,6 +55,19 @@ export function mergeEvents(previous, current, start) {
   return [...new Map([...previous, ...current].filter(e => e && e.timestamp >= start).map(e => [e.id, e])).values()].sort((a,b) => a.timestamp.localeCompare(b.timestamp)).slice(-500);
 }
 function enumValue(value, allowed) { return allowed.includes(value) ? value : 'UNKNOWN'; }
+const restartCommand = 'systemctl restart luanti || docker restart luanti || true';
+export function ssmEvents(data, instanceId, observedAt) {
+  if (!instanceId || !date(observedAt)) return [];
+  return (data.Commands ?? []).flatMap(c => {
+    if (c.DocumentName !== 'AWS-RunShellScript' || c.InstanceIds?.length !== 1 || c.InstanceIds[0] !== instanceId ||
+        !Array.isArray(c.Parameters?.commands) || c.Parameters.commands.length !== 1 || c.Parameters.commands[0] !== restartCommand ||
+        typeof c.CommandId !== 'string' || !c.CommandId) return [];
+    const status = enumValue(c.Status, ['Pending','InProgress','Delayed','Success','Cancelled','TimedOut','Failed','Cancelling']);
+    const entry = event('E2','SSM Run Command','SSM_' + status.toUpperCase(),c.RequestedDateTime,'command', { observedAt: date(observedAt) });
+    if (!entry) return [];
+    return [{ ...entry, id: 'E2|SSM|' + createHash('sha256').update(c.CommandId).digest('hex').slice(0,32) }];
+  });
+}
 function configEvents(data, type) {
   return (data.configurationItems ?? []).flatMap(item => {
     try {
@@ -104,6 +118,11 @@ export async function collect(previous = {}, run = aws, getIssues = (start) => j
     attempt('Alarm history', async () => {
       const d = await run('cloudwatch','describe-alarm-history',['--alarm-name','luanti-ops-E2-memory-high','--history-item-type','StateUpdate','--start-date',start,'--max-items','100']);
       for (const h of d.AlarmHistoryItems ?? []) { try { const s = enumValue(JSON.parse(h.HistoryData).newState?.stateValue,['OK','ALARM','INSUFFICIENT_DATA']); if (s !== 'UNKNOWN') records.push(event('E2','CloudWatch alarm history',s,h.Timestamp,'record')); } catch { /* incomplete evidence */ } }
+    }),
+    attempt('SSM E2 commands', async () => {
+      if (!main) throw new Error();
+      const d = await run('ssm','list-commands',['--instance-id',main.InstanceId,'--filters','key=InvokedAfter,value='+start,'key=DocumentName,value=AWS-RunShellScript','--max-items','100']);
+      records.push(...ssmEvents(d,main.InstanceId,clock()));
     }),
     ...[['E1','AWS::EC2::Instance','InstanceId'],['E3','AWS::EC2::SecurityGroup','SecurityGroupId']].map(([type,resource,output]) => attempt('Config ' + type, async () => {
       if (!main) throw new Error();

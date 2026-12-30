@@ -1,6 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { backupState, gameRule, mergeEvents, dayStart, issueEvents, collect } from './live-collector.mjs';
+import { backupState, gameRule, mergeEvents, dayStart, issueEvents, ssmEvents, collect } from './live-collector.mjs';
+
+const command = {CommandId:'secret-command',InstanceIds:['secret-instance'],DocumentName:'AWS-RunShellScript',Parameters:{commands:['systemctl restart luanti || docker restart luanti || true']},Status:'InProgress',RequestedDateTime:'2026-12-31T00:00:00Z'};
+test('E2 SSM matches only the exact target, document and command', () => {
+  const records = ssmEvents({Commands:[command,{...command,InstanceIds:['other']},{...command,InstanceIds:['secret-instance','other']},{...command,DocumentName:'other'},{...command,Parameters:{}},{...command,Parameters:{commands:['other']}},{...command,RequestedDateTime:'invalid'}]},'secret-instance','2026-12-31T00:01:00Z');
+  assert.equal(records.length,1);
+  assert.equal(records[0].state,'SSM_INPROGRESS');
+  assert.equal(records[0].kind,'command');
+  assert.ok(!JSON.stringify(records).includes('secret'));
+  assert.ok(!JSON.stringify(records).includes('systemctl'));
+});
+test('E2 SSM status refresh keeps one request and distinguishes observation time', () => {
+  const previous = ssmEvents({Commands:[command]},'secret-instance','2026-12-31T00:01:00Z');
+  const updated = ssmEvents({Commands:[{...command,Status:'Success'}]},'secret-instance','2026-12-31T00:02:00Z');
+  const events = mergeEvents(previous,updated,dayStart('2026-12-31'));
+  assert.equal(events.length,1);
+  assert.equal(events[0].state,'SSM_SUCCESS');
+  assert.equal(events[0].timestamp,'2026-12-31T00:00:00.000Z');
+  assert.equal(events[0].observedAt,'2026-12-31T00:02:00.000Z');
+  assert.equal(ssmEvents({Commands:[{...command,Status:'unexpected'}]},'secret-instance','2026-12-31T00:02:00Z')[0].state,'SSM_UNKNOWN');
+});
 
 test('E3 checks exact rule, missing and unknown', () => {
   assert.equal(gameRule([]),'MISSING');
@@ -40,12 +60,15 @@ test('read-only mock collection records transitions without leaking identifiers'
     if (action==='describe-alarms') return {MetricAlarms:[{StateValue:'ALARM'}]};
     if (action==='describe-security-groups') return {SecurityGroups:[{IpPermissions:[]}]};
     if (action==='list-object-versions') return {DeleteMarkers:[{Key:'world/world.tar.gz',IsLatest:true,VersionId:'secret-version'}]};
+    if (action==='list-commands') { assert.equal(service,'ssm'); assert.equal(args[1],'secret-instance'); return {Commands:[command]}; }
     return {};
   };
   const result=await collect({state:{E3:{state:'PRESENT'}}},run,async()=>[],()=> '2026-12-31T01:00:00.000Z');
   assert.equal(result.state.E3.state,'MISSING');
   assert.equal(result.state.E4.state,'DELETE_MARKER');
-  assert.equal(result.events.length,1);
-  assert.equal(result.events[0].kind,'observed');
+  assert.equal(result.events.length,2);
+  assert.equal(result.health['SSM E2 commands'],'OK');
+  assert.equal(result.events[0].kind,'command');
+  assert.equal(result.events[1].kind,'observed');
   assert.ok(!JSON.stringify(result).includes('secret'));
 });
