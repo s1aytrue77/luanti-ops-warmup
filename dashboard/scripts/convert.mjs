@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 
 const read = async (name) => JSON.parse(await readFile(new URL(`../data/raw/${name}.json`, import.meta.url)));
-const [config, trail, lambda, incidents, player] = await Promise.all(['config', 'cloudtrail', 'lambda', 'incidents', 'player'].map(read));
+const [config, trail, lambda, incidents, player, e4] = await Promise.all(['config', 'cloudtrail', 'lambda', 'incidents', 'player', 'e4'].map(read));
 const utc = (value) => value.replace(' ', 'T') + 'Z';
 const events = [];
 
@@ -33,6 +33,13 @@ for (const item of lambda) {
 }
 for (const item of player) {
   add('Team verification', item.time, 'player-connected', 'players', item.result, item, 'review-confirmed');
+}
+for (const item of e4) {
+  if (!incidents.some(incident => incident.id === item.incidentId) || !Number.isFinite(Date.parse(item.time))) throw new Error(`Invalid E4 event: ${item.time}`);
+  if (item.epochMilliseconds !== undefined && Date.parse(item.time) !== item.epochMilliseconds) throw new Error(`Log timestamp mismatch: ${item.time}`);
+  events.push({ eventId: `${item.source}:${item.eventType}:${item.time}`, incidentId: item.incidentId,
+    timestamp: item.time, source: item.source, eventType: item.eventType, resourceAlias: item.resourceAlias,
+    status: item.result, evidence: item, verificationStatus: item.eventType === 'delete-marker' ? 'marker-confirmed-availability-inferred' : item.eventType === 'backup-followup' ? 'r4-observation' : 'confirmed' });
 }
 
 events.sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));

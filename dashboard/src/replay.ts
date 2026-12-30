@@ -32,6 +32,20 @@ export function metricsFor(timeline: ReplayEvent[]) {
   };
 }
 
+export function backupAt(timeline: ReplayEvent[], event: ReplayEvent) {
+  return timeline.filter(item => ['backup-ready', 'delete-marker', 'restored', 'restore-verified', 'backup-followup'].includes(item.eventType) &&
+    Date.parse(item.timestamp) <= Date.parse(event.timestamp)).at(-1)?.status ?? 'unknown';
+}
+
+export function e4Metrics(timeline: ReplayEvent[]) {
+  const time = (type: string) => timeline.find(event => event.eventType === type)?.timestamp;
+  const elapsed = (start: string, end: string) => {
+    const a = time(start), b = time(end);
+    return a && b ? (Date.parse(b) - Date.parse(a)) / 1000 : null;
+  };
+  return { detection: elapsed('delete-marker', 'detected'), remediation: elapsed('detected', 'restored'), total: elapsed('delete-marker', 'restored') };
+}
+
 export function eventLabel(event: ReplayEvent) {
   switch (event.eventType) {
     case 'configuration': return event.status === 'present' ? '組態記錄 · 規則存在' : '組態記錄 · 規則缺失';
@@ -40,6 +54,15 @@ export function eventLabel(event: ReplayEvent) {
     case 'lambda-start': return 'Lambda START';
     case 'lambda-end': return event.status === 'failed' ? 'Lambda END · 執行失敗' : 'Lambda END';
     case 'player-connected': return '玩家連線成功（R3 驗證）';
+    case 'backup-ready': return '原備份版本存在';
+    case 'delete-request': return '受控刪除請求';
+    case 'delete-marker': return 'DeleteMarker 建立';
+    case 'detected': return 'Lambda 偵測';
+    case 'restored': return 'S3 自動還原完成';
+    case 'issue-created': return 'GitHub #48 已建立';
+    case 'notification-log': return 'Lambda 通報日誌';
+    case 'restore-verified': return '原備份完整性驗證';
+    case 'backup-followup': return '後續備份存在';
     default: return event.eventType;
   }
 }

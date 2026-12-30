@@ -1,4 +1,5 @@
 [
   {"id":"E3-1","label":"E3 · 第一次","day":"2026-12-28","github":"未開 Issue：當時 token 尚未設定","githubLog":{"timeTaipei":"2026-12-28 21:40:25","message":"github token not set yet","source":"https://github.com/s1aytrue77/luanti-ops-warmup/pull/40#issuecomment-8177543019"},"player":"第一次事故後連線成功，實際中斷秒數未量測"},
-  {"id":"E3-2","label":"E3 · 第二次","day":"2026-12-29","github":"未開 Issue：當時 token 尚未設定","githubLog":{"timeTaipei":"2026-12-29 11:11:22","message":"github token not set yet","source":"https://github.com/s1aytrue77/luanti-ops-warmup/pull/40#issuecomment-8177543019"},"player":"第二次事故的玩家連線未單獨驗證"}
+  {"id":"E3-2","label":"E3 · 第二次","day":"2026-12-29","github":"未開 Issue：當時 token 尚未設定","githubLog":{"timeTaipei":"2026-12-29 11:11:22","message":"github token not set yet","source":"https://github.com/s1aytrue77/luanti-ops-warmup/pull/40#issuecomment-8177543019"},"player":"第二次事故的玩家連線未單獨驗證"},
+  {"id":"E4-1","label":"E4 · S3 備份還原","day":"2026-12-30","github":"已確認自動建立 #48","githubLog":{"timeTaipei":"2026-12-30 13:01:57.183","message":"issue created; helper attempted_status_unknown","source":"https://github.com/s1aytrue77/luanti-ops-warmup/issues/48"},"player":"玩家中斷與實際遊戲 RTO 未驗證"}
 ]
