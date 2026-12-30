@@ -1,7 +1,8 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: Luanti ops exercise - game server, backup, monitoring, audit (T01-T22)
 Parameters:
-  AlertEmail: {Type: String, Description: "收全部告警 + 預算通知的信箱 (firehose, 建議 R5 監控)", AllowedPattern: "[^@ ]+@[^@ ]+[.][^@ ]+"}
+  AlertEmail: {Type: String, Description: "預算通知的信箱（Budget 用；改這格會連帶更新預算，請小心）", AllowedPattern: "[^@ ]+@[^@ ]+[.][^@ ]+"}
+  FirehoseEmail: {Type: String, Default: "", Description: "收全部告警的 firehose 信箱（R5 監控）。留白則不建立 email firehose 訂閱；與預算分開，改它不會動到 Budget"}
   # 分流收件人 (#37)：空白=不訂閱。部署時填，不寫進 repo。之後有人要加就改參數再更新堆疊。
   HostEmail: {Type: String, Default: "", Description: "E1/E2 主機告警收件人 (R2)。留白則不建立訂閱"}
   FwEmail: {Type: String, Default: "", Description: "E3 防火牆告警收件人 (R3)。留白則不建立訂閱"}
@@ -30,6 +31,7 @@ Conditions:
   HasFwEmail: !Not [!Equals [!Ref FwEmail, ""]]
   HasBackupEmail: !Not [!Equals [!Ref BackupEmail, ""]]
   HasDetectEmail: !Not [!Equals [!Ref DetectEmail, ""]]
+  HasFirehoseEmail: !Not [!Equals [!Ref FirehoseEmail, ""]]
 Resources:
   # ---------- Network (R3) ----------
   Vpc:
@@ -109,7 +111,8 @@ Resources:
     Properties: {Tags: [{Key: Name, Value: !Ref "AWS::StackName"}, {Key: !Ref TagKey, Value: !Ref TagValue}]}
   AlertsMail:
     Type: AWS::SNS::Subscription
-    Properties: {TopicArn: !Ref Alerts, Protocol: email, Endpoint: !Ref AlertEmail}
+    Condition: HasFirehoseEmail
+    Properties: {TopicArn: !Ref Alerts, Protocol: email, Endpoint: !Ref FirehoseEmail}
   AlertsPolicy:
     Type: AWS::SNS::TopicPolicy
     Properties:
