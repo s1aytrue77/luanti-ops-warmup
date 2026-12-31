@@ -5,6 +5,7 @@ import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAx
 import { Architecture } from './Architecture';
 import { backupAt, e4Metrics, eventLabel, events, formatTime, incidents, metricsFor, ruleAt, type Zone } from './replay';
 import './style.css';
+import { LiveDashboard } from './LiveDashboard';
 
 const comparisons = incidents.filter(incident => incident.id.startsWith('E3')).map((incident) => ({
   name: incident.label, ...metricsFor(events.filter((event) => event.incidentId === incident.id)),
@@ -13,7 +14,7 @@ const intervals = comparisons.flatMap(({ cloudTrail }) => cloudTrail === null ? 
 const average = intervals.length ? intervals.reduce((sum, duration) => sum + duration, 0) / intervals.length : null;
 const ruleLabels: Record<string, string> = { present: '規則存在', missing: '規則缺失', unknown: '狀態未驗證' };
 
-function App() {
+function ReplayDashboard() {
   const [incidentId, setIncident] = useState(incidents[0].id);
   const [index, setIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -142,4 +143,8 @@ function App() {
   </main>;
 }
 
+function App() {
+  const [mode,setMode] = useState<'replay'|'live'>('replay');
+  return <><nav className="mode-switch" aria-label="Dashboard mode"><button aria-pressed={mode==='replay'} onClick={()=>setMode('replay')}>歷史 Replay</button><button aria-pressed={mode==='live'} onClick={()=>setMode('live')}>當日 Live</button></nav>{mode==='live'?<LiveDashboard/>:<ReplayDashboard/>}</>;
+}
 createRoot(document.getElementById('root')!).render(<App />);

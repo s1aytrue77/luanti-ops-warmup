@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "data": "node scripts/convert.mjs",
     "lint": "eslint .",
-    "test:browser": "playwright test"
+    "test:browser": "playwright test",
+    "live": "node scripts/live-collector.mjs"
   },
   "type": "module",
   "dependencies": {
