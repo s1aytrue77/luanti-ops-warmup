@@ -20,6 +20,7 @@ Parameters:
   MapGenerator: {Type: String, Default: v7, AllowedValues: [flat, v7, valleys], Description: "v7 is the normal survival map (mountains, caves); flat is for building tests"}
   BackupMinutes: {Type: String, Default: "5", AllowedValues: ["2", "5", "10", "15", "30"]}
   MemoryAlarmPercent: {Type: Number, Default: 75}
+  CpuAlarmPercent: {Type: Number, Default: 90}
   MonthlyBudgetUsd: {Type: Number, Default: 20}
   GameRef: {Type: String, Default: 9e895af6e9feb98332fa1a778001442f5669bc20, Description: "Minetest Game commit (leave as is)"}
   AmiId:
@@ -275,6 +276,7 @@ Resources:
     Properties:
       ImageId: !Ref AmiId
       InstanceType: !Ref InstanceType
+      Monitoring: true  # 1-minute EC2 metrics so the E2 CPU alarm can react within 2 minutes
       SubnetId: !Ref Subnet
       SecurityGroupIds: [!Ref GameSg]
       IamInstanceProfile: !Ref ServerProfile
@@ -610,6 +612,22 @@ Resources:
       TreatMissingData: notBreaching
       AlarmActions: [!Ref Alerts, !Ref AlertsHost]
       OKActions: [!Ref Alerts, !Ref AlertsHost]
+  CpuAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-E2-cpu-high"
+      AlarmDescription: E2 CPU high. Auto-heal ends the runaway process via SSM (game container untouched); see the GitHub incident Issue
+      Namespace: AWS/EC2
+      MetricName: CPUUtilization
+      Dimensions: [{Name: InstanceId, Value: !Ref GameServer}]
+      Statistic: Average
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: !Ref CpuAlarmPercent
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alerts, !Ref AlertsHost]
+      OKActions: [!Ref Alerts, !Ref AlertsHost]
   SgAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
@@ -710,6 +728,7 @@ Resources:
             "alarms": [
              "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${AWS::StackName}-E1-server-down",
              "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${AWS::StackName}-E2-memory-high",
+             "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${AWS::StackName}-E2-cpu-high",
              "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${AWS::StackName}-E3-firewall-changed"
             ]
            }

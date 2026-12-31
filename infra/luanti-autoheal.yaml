@@ -327,6 +327,18 @@ Resources:
               if failed:
                   raise RuntimeError('E4 record processing incomplete')
 
+          # E2 CPU: end processes using >= 50% CPU, but never the game container
+          # (docker cgroup) or the agents/system processes we rely on.
+          CPU_KILL = (
+              "for p in $(ps -eo pid=,pcpu= --sort=-pcpu | awk '$2>=50{print $1}'); do "
+              "[ \"$p\" = \"$$\" ] && continue; "
+              "grep -q docker /proc/$p/cgroup 2>/dev/null && continue; "
+              "c=$(cat /proc/$p/comm 2>/dev/null); "
+              "case \"$c\" in dockerd|containerd*|amazon-ssm-agen|ssm-*|systemd*|kswapd*|amazon-cloudwat|luanti*|minetest*) continue;; esac; "
+              "echo \"E2cpu kill pid=$p comm=$c\"; kill -9 $p 2>/dev/null; "
+              "done; echo E2cpu done"
+          )
+
           def handler(event, ctx):
               ec2 = boto3.client('ec2'); s3 = boto3.client('s3'); ssm = boto3.client('ssm')
               I = os.environ['INSTANCE_ID']; SG = os.environ['SG_ID']; B = os.environ['BUCKET']
@@ -349,6 +361,18 @@ Resources:
                           raise
                       gh_issue('[E2] 資源過載（%s）— 已自動重啟' % m.get('AlarmName'),
                                '偵測時間：%s\n告警：%s\n自動動作：SSM 重啟遊戲容器' % (tpe(), (m.get('NewStateReason') or '')[:300]),
+                               ['E2 灌記憶體', 'auto-remediated'])
+                      return
+                  if (m.get('AlarmName') or '').endswith('-E2-cpu-high') and m.get('NewStateValue') == 'ALARM':
+                      try:
+                          r = ssm.send_command(InstanceIds=[I], DocumentName='AWS-RunShellScript',
+                                               Parameters={'commands': [CPU_KILL]})
+                          print('E2 cpu ssm=sent command_id=%s' % r['Command']['CommandId'])
+                      except Exception as e:
+                          print('E2 cpu ssm=failed error=%s' % type(e).__name__)
+                          raise
+                      gh_issue('[E2] CPU 過載（%s）— 已自動結束失控程序' % m.get('AlarmName'),
+                               '偵測時間：%s\n告警：%s\n自動動作：SSM 結束吃 CPU ≥ 50%% 的程序（遊戲容器不動）' % (tpe(), (m.get('NewStateReason') or '')[:300]),
                                ['E2 灌記憶體', 'auto-remediated'])
                       return
                   return
