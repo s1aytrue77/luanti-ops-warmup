@@ -50,3 +50,31 @@ test('mobile incident switch, failed API and no horizontal page overflow', async
   expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(390);
   await page.screenshot({ path: 'screenshots/mobile.png', fullPage: true, animations: 'disabled' });
 });
+
+for (const viewport of [{ width: 1440, height: 1050 }, { width: 390, height: 844 }]) {
+  test(`E4 replay and evidence at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto('/');
+    await page.getByLabel('事故', { exact: true }).selectOption('E4-1');
+    await expect(page.getByRole('heading', { name: '原備份版本存在' })).toBeVisible();
+    await expect(page.getByText('6.403 秒', { exact: true })).toBeVisible();
+    await expect(page.getByText('0.920 秒', { exact: true })).toBeVisible();
+    await expect(page.getByText('7.323 秒', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: /DeleteMarker 建立/ }).click();
+    await expect(page.getByText('備份不可用（推定）', { exact: true })).toBeVisible();
+    await expect(page.getByText('回放至此尚未出現通報證據')).toBeVisible();
+    await page.getByRole('button', { name: /S3 自動還原完成/ }).click();
+    await expect(page.getByRole('heading', { name: 'S3 自動還原完成' })).toBeVisible();
+    await page.getByRole('button', { name: /原備份完整性驗證/ }).click();
+    await expect(page.getByText('14,332,519 bytes')).toBeVisible();
+    await expect(page.getByText('原版本、大小、位元組、SHA-256 一致；DeleteMarker 已不存在；封存檔驗證成功')).toBeVisible();
+    await expect(page.getByRole('link', { name: '已確認自動建立 #48' })).toBeVisible();
+    await page.getByLabel('事件時區').selectOption('UTC');
+    await expect(page.getByText('2026-12-30 05:02:11.114', { exact: true })).toBeVisible();
+    expect(await page.locator('body').evaluate(body => body.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+    await page.screenshot({ path: `screenshots/e4-${viewport.width === 390 ? 'mobile' : 'desktop'}.png`, fullPage: true, animations: 'disabled' });
+    await page.getByLabel('事故', { exact: true }).selectOption('E3-1');
+    await expect(page.getByRole('heading', { name: '組態記錄 · 規則存在' })).toBeVisible();
+  });
+}

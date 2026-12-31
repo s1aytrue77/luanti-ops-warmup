@@ -3,10 +3,10 @@ import { createRoot } from 'react-dom/client';
 import { motion, useReducedMotion } from 'framer-motion';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Architecture } from './Architecture';
-import { eventLabel, events, formatTime, incidents, metricsFor, ruleAt, type Zone } from './replay';
+import { backupAt, e4Metrics, eventLabel, events, formatTime, incidents, metricsFor, ruleAt, type Zone } from './replay';
 import './style.css';
 
-const comparisons = incidents.map((incident) => ({
+const comparisons = incidents.filter(incident => incident.id.startsWith('E3')).map((incident) => ({
   name: incident.label, ...metricsFor(events.filter((event) => event.incidentId === incident.id)),
 }));
 const intervals = comparisons.flatMap(({ cloudTrail }) => cloudTrail === null ? [] : [cloudTrail]);
@@ -22,9 +22,11 @@ function App() {
   const reducedMotion = useReducedMotion();
   const incident = incidents.find((item) => item.id === incidentId)!;
   const timeline = events.filter((item) => item.incidentId === incidentId);
+  const e4 = incidentId.startsWith('E4');
   const event = timeline[index];
   const last = timeline.length - 1;
-  const rule = ruleAt(events, event);
+  const rule = e4 ? backupAt(timeline, event) : ruleAt(events, event);
+  const recovery = e4Metrics(timeline);
   const evidence = event.evidence;
   const tone = event.status === 'failed' ? 'failed' :
     event.source === 'AWS Config' ? 'config' : event.eventType === 'revoke' ? 'missing' : 'lambda';
@@ -46,16 +48,16 @@ function App() {
   return <main>
     <header className="page-head">
       <div><p className="eyebrow">LUANTI / AWS AUDIT REPLAY</p><h1>Infrastructure Replay</h1>
-        <p>兩次 E3 防火牆規則變更 · ap-southeast-2</p></div>
+        <p>E3 防火牆規則變更 · E4 備份自動還原 · ap-southeast-2</p></div>
       <label>事件時區 <select value={zone} onChange={(e) => setZone(e.target.value as Zone)}>
         <option value="Asia/Taipei">台灣時間 UTC+8</option><option value="UTC">UTC</option>
       </select></label>
     </header>
     <div className="workspace">
       <section className="panel">
-        <div className="section-head"><h2>AWS 架構</h2><span className={`pill ${rule}`}>{ruleLabels[rule]}</span></div>
+        <div className="section-head"><h2>AWS 架構</h2><span className={`pill ${rule}`}>{e4 ? rule === 'missing' ? '備份不可用（推定）' : rule === 'present' ? '備份版本存在' : '狀態未驗證' : ruleLabels[rule]}</span></div>
         <Architecture rule={rule} event={event} />
-        <p className="note">虛線表示架構關係。安全群組徽章依最近的 Config 快照。{incident.player}。</p>
+        <p className="note">虛線表示架構關係。{e4 ? 'SNS 路由示意，無獨立送達時間；刪除標記推定備份不可用，未直接觀測 HEAD 失敗。' : '安全群組徽章依最近的 Config 快照。'}{incident.player}。</p>
       </section>
       <section className="panel evidence">
         <h2>事件證據</h2>
@@ -65,6 +67,16 @@ function App() {
           <h3>{eventLabel(event)}</h3>
           <dl>
             <dt>真實事件時間</dt><dd><time dateTime={event.timestamp}>{formatTime(event.timestamp, zone)}</time></dd>
+            {e4 ? <>
+              <dt>事件結果</dt><dd>{event.status}</dd>
+              <dt>證據來源</dt><dd>{evidence.sourceLink && <a href={evidence.sourceLink}>原始紀錄／組員驗證</a>}</dd>
+              {evidence.bytes !== undefined && <><dt>備份大小</dt><dd>{evidence.bytes.toLocaleString('en-US')} bytes</dd></>}
+              {event.eventType === 'restore-verified' && <><dt>完整性</dt><dd>原版本、大小、位元組、SHA-256 一致；DeleteMarker 已不存在；封存檔驗證成功</dd></>}
+              {evidence.note && <><dt>證據限制</dt><dd>{evidence.note}</dd></>}
+              <dt>驗證狀態</dt><dd>{event.verificationStatus === 'marker-confirmed-availability-inferred' ? '刪除標記已確認；不可用推定' : event.verificationStatus === 'r4-observation' ? 'R4 事後唯讀觀察' : '此筆紀錄已確認'}</dd>
+              <dt>GitHub 通報</dt><dd>{timeline.slice(0, index + 1).some(item => item.eventType === 'issue-created') ? <a href={incident.githubLog.source}>已確認自動建立 #48</a> : '回放至此尚未出現通報證據'}</dd>
+              <dt>操作者／Request ID</dt><dd>未逐筆驗證</dd>
+            </> : <>
             <dt>組態項目狀態</dt><dd>{evidence.status ?? '—'}</dd>
             <dt>API 操作結果</dt><dd>{event.source === 'CloudTrail' ? evidence.error ?? '成功' : '—'}</dd>
             {event.source === 'Lambda Logs' && <><dt>Lambda 執行結果</dt><dd>{event.eventType === 'lambda-start' ? '開始執行' : evidence.error ?? 'END 紀錄（不代表成功）'}</dd></>}
@@ -73,6 +85,7 @@ function App() {
             <dt>驗證狀態</dt><dd>{event.verificationStatus === 'time-match-only' ? '時間吻合 · Request ID 間的關聯待驗證' : event.verificationStatus === 'not-rechecked' ? '原始紀錄 · R6 尚未逐筆複核' : event.verificationStatus === 'review-confirmed' ? '組員查核回報' : '已確認此筆紀錄'}</dd>
             <dt>GitHub 通報</dt><dd className="unknown">{incident.github} <a href={incident.githubLog.source}>R6 證據</a></dd>
             <dt>通報日誌（台灣時間）</dt><dd>{incident.githubLog.timeTaipei} · {incident.githubLog.message}</dd>
+            </>}
           </dl>
           {event.source === 'AWS Config' && <p className="note">Config Item 狀態與規則合規評估分開記錄。</p>}
           {evidence.reviewSource && <p className="note"><a href={evidence.reviewSource}>組員審查來源</a></p>}
@@ -106,7 +119,12 @@ function App() {
           onClick={() => seek(step)}><small>{formatTime(item.timestamp, zone).split(' ')[1]}</small>{eventLabel(item)}</button>)}
       </div>
     </section>
-    <section className="panel metrics">
+    {e4 ? <section className="panel metrics">
+      <h2>E4 備份可用性復原間隔</h2>
+      <p className="note">由 DeleteMarker 事件、偵測及復原完成原始時間計算；不是玩家中斷或遊戲服務 RTO。</p>
+      <div className="recovery-stats">{[['事件至偵測', recovery.detection], ['偵測至復原', recovery.remediation], ['事件至復原', recovery.total]].map(([label, value]) => <div key={String(label)}><small>{label}</small><strong>{typeof value === 'number' ? value.toFixed(3) : '—'} 秒</strong></div>)}</div>
+      <p className="note">後續驗證：原始版本、大小、位元組及 SHA-256 一致，DeleteMarker 已不存在。<a href={incident.githubLog.source}>事故 #48</a></p>
+    </section> : <section className="panel metrics">
       <div className="section-head"><h2>移除至恢復的紀錄間隔</h2><span>CloudTrail 平均 <strong>{average ?? '—'} 秒</strong></span></div>
       <p className="note">CloudTrail 比較成功 API 操作，AWS Config 比較缺失與恢復的組態快照。玩家實際中斷時間仍待驗證。</p>
       <div className="chart"><ResponsiveContainer width="100%" height="100%">
@@ -120,7 +138,7 @@ function App() {
       <table><thead><tr><th>事故</th><th>CloudTrail</th><th>AWS Config</th></tr></thead>
         <tbody>{comparisons.map((row) => <tr key={row.name}><th>{row.name}</th><td>{row.cloudTrail ?? '—'} 秒</td><td>{row.config ?? '—'} 秒</td></tr>)}</tbody>
       </table>
-    </section>
+    </section>}
   </main>;
 }
 

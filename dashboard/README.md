@@ -1,6 +1,6 @@
 # Luanti Infrastructure Replay Dashboard
 
-以 AWS Config、CloudTrail 和 Lambda START／END 記錄回放兩次 E3。資料來自課堂提供的去識別化查詢結果，區域為 ap-southeast-2。瀏覽器使用靜態證據。
+以 AWS Config、CloudTrail 和 Lambda START／END 記錄回放兩次 E3，並加入 2026-12-30 E4 受控 S3 DeleteMarker 自動復原演練。資料來自課堂提供的去識別化查詢結果，區域為 ap-southeast-2。瀏覽器使用靜態證據，不即時連線 AWS。
 
 ## 本機啟動
 
@@ -35,6 +35,12 @@ npm run preview
 2. 在 `data/raw/incidents.json` 加入事故索引。現有 E3 資料每個 UTC 日期只有一個事故。如果同一天有多個事故，資料轉換器需要以明確時間窗或來源紀錄關聯指派事故。新增 E1、E2、E4 時，在轉換層加入各來源對應的事件種類與資源別名。
 3. 執行 `npm run data` 產生 `data/timeline/events.json`。事件包含 ID、事故 ID、時間、來源、種類、資源別名、狀態、證據與驗證狀態。
 4. 核對生成差異、驗證輸出和公開產物。證據資料請保留去識別化版本。
+
+### E4（#49）
+
+`data/raw/e4.json` 以明確 incidentId 關聯來源，保留時間字串、來源連結與去識別化驗證結果。事故時間為 13:01:47.999、偵測 13:01:54.402、復原 13:01:55.322（台灣時間）；由時間戳差值分別算出 6.403、0.920、7.323 秒。這是 S3 復原紀錄間隔，不是玩家斷線秒數或遊戲服務 RTO。沒有直接 HEAD 失敗證據，刪除標記期間不可用是推定；SNS 路由為架構示意，無獨立送達時間，操作者身分與 Request ID 未逐筆驗證。
+
+原備份 13:00:32，14,332,519 bytes；復原後 R4 驗證原版本、大小、位元組、SHA-256、封存檔、DeleteMarker 已不存在。13:10:32 後續備份 14,332,517 bytes 為 R4 13:12:59 唯讀檢查紀錄。GitHub #48 實際存在，Lambda 通報日誌雖記錄 helper `attempted_status_unknown`，仍由 GitHub 紀錄獨立確認。參考 [#8 實測紀錄](https://github.com/s1aytrue77/luanti-ops-warmup/issues/8#issuecomment-8210734998)、[#48 事故](https://github.com/s1aytrue77/luanti-ops-warmup/issues/48)。瀏覽器測試另輸出 `screenshots/e4-desktop.png`、`screenshots/e4-mobile.png`。
 
 ## 證據範圍
 

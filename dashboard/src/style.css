@@ -52,6 +52,11 @@ input[type=range] { display: block; width: 100%; margin: 5px 0; accent-color: #8
 .event-strip button { flex: 0 0 auto; max-width: 200px; text-align: left; }
 .event-strip small { display: block; color: #b1bfd3; }
 .chart { height: 230px; }
+.recovery-stats { display: grid; grid-template-columns: repeat(auto-fit,minmax(140px,1fr)); gap: 12px; margin-block: 16px; }
+.recovery-stats > div { background: #0b1526; border: 1px solid #293850; padding: 14px; border-radius: 10px; }
+.recovery-stats small, .recovery-stats strong { display: block; }
+.recovery-stats small { color: #b1bfd3; }
+.recovery-stats strong { color: #73ebb5; font-size: 1.65rem; margin-top: 6px; font-variant-numeric: tabular-nums; }
 table { width: 100%; border-collapse: collapse; text-align: left; font-size: .9rem; }
 th, td { padding: .5rem .25rem; border-top: 1px solid #293850; }
 @media (max-width: 720px) {
